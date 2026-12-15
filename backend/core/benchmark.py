@@ -51,6 +51,8 @@ from .hardware import (
 from .models_catalog import Model, get_model
 from .optimizer import _estimate_moe_offload, get_optimal_config, plan_llamacpp_run
 
+# Reexport por compatibilidad. Ojo en los tests: estos nombres se parchean en `core.bench.*`
+# (un parche sobre `core.benchmark.<nombre>` no alcanza a las llamadas internas del paquete).
 from core.bench.prompts import (  # noqa: F401
     Check,
     Prompt,

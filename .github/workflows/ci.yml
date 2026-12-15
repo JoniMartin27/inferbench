@@ -48,7 +48,7 @@ jobs:
       - name: Install deps (uv.lock)
         run: uv sync --locked --python 3.11 --extra dev
       - name: Ruff (lint)
-        run: uv run ruff check core api main.py tests
+        run: uv run ruff check core api modules main.py tests
       # `black` estaba configurado en pyproject y declarado como dep de dev, pero no lo
       # ejecutaba nadie: había acumulado 9 ficheros sin formatear. Formatear una vez sin
       # poner el gate solo aplaza la siguiente deriva.

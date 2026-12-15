@@ -179,20 +179,19 @@ No requiere `command`/`args`: basta con que InferBench esté abierto.
 
 ---
 
-## Activar / desactivar el modo
+## Activar / desactivar el módulo
 
-InferBench es **una sola app unificada** con dos modos que se activan/desactivan desde
-**Ajustes → Modos / Features**:
+El servidor MCP es el módulo `mcp`. Se enciende y se apaga desde el panel **Módulos** del
+menú lateral, y sus reglas son estas:
 
-- **Benchmark** — vistas Dashboard, Motores, Modelos, Benchmark, Historial.
-- **Serve / MCP** — vista Serve.
+- `mcp` necesita `serve`. Apagar `serve` apaga también `mcp`, y encender `mcp` enciende
+  `serve`.
+- Con `mcp` apagado, `/mcp` y las tools reciben `503`, tanto por HTTP como por stdio. El
+  servidor MCP marca sus llamadas con la cabecera `x-inferbench-client: mcp`, así que el
+  backend las corta aunque la ruta que llaman pertenezca a un módulo encendido.
 
-Ambos están **ON** por defecto. Al desactivar un modo, sus ítems desaparecen de la barra
-lateral (la preferencia se guarda en `localStorage`, clave `inferbench:modes`). **No se
-pueden desactivar los dos a la vez**: siempre queda al menos uno activo.
-
-> Desactivar el modo Serve solo oculta su vista en la UI; no afecta a si el servidor MCP
-> responde. Para servir un modelo por MCP necesitas el backend abierto (la app InferBench).
+> Para volver a usar las tools, enciende `mcp` en el panel. El detalle del comportamiento de
+> los módulos está en [MODULES.md](MODULES.md).
 
 ---
 

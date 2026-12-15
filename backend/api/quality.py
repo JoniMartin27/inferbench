@@ -27,6 +27,13 @@ _TRABAJOS: dict[str, asyncio.Queue] = {}
 _TAREAS: dict[str, asyncio.Task] = {}
 
 
+def active_work() -> str | None:
+    """Motivo por el que el módulo de calidad no se puede apagar ahora, o None."""
+    if any(not tarea.done() for tarea in _TAREAS.values()):
+        return "A quantization measurement is running. Cancel it or wait for it to finish."
+    return None
+
+
 # La persistencia vive en `core/perplexity.py`: la recomendación del Dashboard también
 # necesita leer estas medidas, y una capa `api/` no debe importar de otra `api/`.
 _fichero_resultados = ppl.fichero_resultados

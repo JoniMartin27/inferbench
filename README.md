@@ -99,6 +99,7 @@ Coge el instalador para tu sistema desde la [**página de Releases**](https://gi
 - **Persistencia**: SQLite con todos los runs (engine, modelo, quant, flags, métricas por prompt, output bruto)
 - **Modo Serve / MCP**: sirve un modelo cuantizado **óptimo** de forma residente y exponlo a cualquier app por **MCP**. Ver [Serve / MCP](#serve--mcp)
 - **Generación de imagen** (local): además de LLM de texto, InferBench orquesta **modelos de imagen** vía [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) — mismo patrón que con llama.cpp. Sirve un modelo de imagen y **genera** desde la app o por MCP (`generate_image`). Ver [Generación de imagen](#generación-de-imagen)
+- **Módulos activables**: cada función se enciende o se apaga desde el panel **Módulos**, y al apagarla el backend deja de atender sus rutas. Ver [docs/MODULES.md](docs/MODULES.md)
 
 ---
 
@@ -122,17 +123,14 @@ Eliges modelo (o "recomendar para mi hardware") → InferBench:
 > **v1**: motor `llamacpp` (nativo, siempre disponible) y **un solo modelo servido a la vez**
 > (slot único). La API es agnóstica de motor; otros motores llegarán después.
 
-### Una sola app, dos modos
+### Módulos
 
-InferBench es **una app unificada**, no dos. Desde **Ajustes → Modos / Features** activas o
-desactivas cada modo con un toggle:
-
-- **Benchmark** — Dashboard, Motores, Modelos, Benchmark, Historial.
-- **Serve / MCP** — la vista **Serve**.
-
-Ambos vienen **ON** por defecto. Al desactivar un modo, sus ítems desaparecen de la barra
-lateral (la preferencia se guarda en `localStorage`). **Nunca puedes desactivar los dos a la
-vez**: siempre queda al menos uno.
+InferBench está hecho de módulos. Desde el panel **Módulos** del menú lateral enciendes o
+apagas cada función (Benchmark, Historial, Calidad, Serve, MCP…). Apagar un módulo corta
+también sus rutas en el backend, que responde `503`, así que no basta con ocultar la vista.
+Serve y MCP son módulos separados: `mcp` necesita `serve`, y apagar `serve` apaga también
+`mcp`. Los datos no se borran al apagar, y al volver a encenderlo todo sigue donde estaba.
+Detalle en [docs/MODULES.md](docs/MODULES.md).
 
 ### La vista Serve
 
@@ -202,7 +200,7 @@ Eliges un modelo de imagen → InferBench:
   ④ genera con tu prompt y te devuelve el PNG — desde la app o por MCP (generate_image)
 ```
 
-> Vive **dentro del modo Serve** existente (no es un modo nuevo) y comparte el **slot único**:
+> Vive **dentro del módulo Serve** existente (no es un módulo nuevo) y comparte el **slot único**:
 > una GPU = un modelo servido a la vez, sea de **texto o de imagen**.
 
 ### Servir y generar
@@ -402,6 +400,8 @@ Detalles que hacen que eso funcione siempre, no solo la primera vez (`frontend/e
 │   /api/benchmark/*    · /api/history/*           │
 │   /api/optimize       · /api/benchmark/sweep     │
 │   /api/serve/*        · /mcp  (servidor MCP)     │
+│   /api/modules        · /api/keys                │
+│   /api/quality/*                                 │
 └────┬───────────────────────────────────┬─────────┘
      │                                   │
      │ subprocess.Popen                  │ Docker SDK
@@ -427,6 +427,10 @@ Detalles que hacen que eso funcione siempre, no solo la primera vez (`frontend/e
 inferbench/
 ├── backend/
 │   ├── api/             # routers FastAPI
+│   │   └── modules.py         # /api/modules (panel Módulos)
+│   ├── modules/
+│   │   ├── registry.py        # tabla de módulos: routers, prefijos, dependencias
+│   │   └── state.py           # qué está encendido (tabla module_state)
 │   ├── core/
 │   │   ├── hardware.py        # detección CPU/RAM/GPU (cacheada)
 │   │   ├── docker_mgr.py      # Docker SDK wrapper
@@ -438,6 +442,9 @@ inferbench/
 │   │   ├── compat.py          # cálculos de compatibilidad
 │   │   ├── optimizer.py       # config óptima + recomendaciones + by-compression
 │   │   ├── benchmark.py       # runner + SSE + scorer de calidad + LLM-judge
+│   │   ├── bench/
+│   │   │   ├── prompts.py     # prompts (troceo de benchmark.py en curso)
+│   │   │   └── scoring.py     # scorers (troceo de benchmark.py en curso)
 │   │   └── models_catalog.py
 │   ├── scripts/
 │   │   ├── verify_models.py   # verifica repos GGUF contra HF y deriva metadata
@@ -461,8 +468,12 @@ inferbench/
 │       ├── App.jsx            # layout + sidebar
 │       ├── api.js             # cliente HTTP + suscripción SSE
 │       ├── components/ui.jsx  # primitivas
+│       ├── lib/
+│       │   └── modules.js     # qué vista depende de qué módulo
+│       ├── modules.jsx        # estado compartido de módulos (contexto React)
 │       └── views/
 │           ├── Dashboard.jsx
+│           ├── ModulesView.jsx       # panel Módulos
 │           ├── EnginesView.jsx
 │           ├── ModelsView.jsx       # tabla compat + ⚡ optimize
 │           ├── BenchmarkView.jsx    # incluye sweep + RunningPanel SSE
@@ -551,12 +562,17 @@ El default es offline a propósito para que funcione en máquinas sin GPU ni API
 | GET | `/api/health` | Status + info Docker |
 | GET | `/api/hardware` | CPU, RAM, GPUs |
 | GET | `/api/engines` | Lista motores con runtime availability |
+| GET | `/api/engines/{id}` | Detalle de un motor y su disponibilidad |
 | POST | `/api/engines/{id}/install` | SSE: descarga binario nativo |
 | POST | `/api/engines/{id}/start` | Arranca motor (auto-instala si falta) |
 | POST | `/api/engines/{id}/stop` | Detiene motor |
+| GET | `/api/engines/{id}/logs` | Últimas líneas del log del motor (`tail`, 200 por defecto) |
 | GET | `/api/models` | Catálogo |
 | GET | `/api/models/local` | GGUFs locales en disco (con params reales de metadata) |
+| GET | `/api/models/local/dirs` | Carpetas donde se buscan GGUFs (conocidas y extra) |
+| POST | `/api/models/local/dirs` | Guarda las carpetas extra de búsqueda de GGUFs |
 | GET | `/api/models/compat/all?engine=X` | Compat por modelo |
+| GET | `/api/models/{model_id}` | Detalle de un modelo del catálogo |
 | POST | `/api/optimize` | Config óptima |
 | GET | `/api/optimize/recommendations?top=N` | Modelos más potentes ejecutables en tu hardware |
 | GET | `/api/optimize/by-compression?context_len=N` | Modelo más potente que cabe con cada preset de compresión KV |
@@ -564,14 +580,32 @@ El default es offline a propósito para que funcione en máquinas sin GPU ni API
 | GET | `/api/benchmark/{run_id}/stream` | SSE de progreso |
 | POST | `/api/benchmark/{run_id}/stop` | Cancela run en curso |
 | POST | `/api/benchmark/sweep` | Lanza N runs con quants distintas |
+| GET | `/api/benchmark/sweep/{sweep_id}` | Estado de un barrido de cuantizaciones |
+| POST | `/api/benchmark/sweep/{sweep_id}/stop` | Cancela un barrido en curso |
 | GET | `/api/history` | Lista runs |
 | GET | `/api/history/compare/runs?ids=A,B,C` | Detalle multi-run para comparación |
+| GET | `/api/history/{run_id}` | Detalle de una run con sus resultados |
+| DELETE | `/api/history/{run_id}` | Borra una run del historial |
 | POST | `/api/serve/load` | Empieza a servir un modelo residente (no bloquea: arranca en background) |
 | GET | `/api/serve/status` | Estado del slot servido (fase, modelo, quant, endpoint) |
 | POST | `/api/serve/chat` | Proxy de chat al modelo servido (texto) |
 | POST | `/api/serve/generate` | Genera una imagen con el modelo de imagen servido (409 si no hay modelo de imagen `ready`) |
 | POST | `/api/serve/unload` | Para el motor servido y libera VRAM |
+| GET | `/api/keys` | Qué proveedores tienen key guardada (sin exponer los valores) |
+| POST | `/api/keys` | Guarda la API key de un proveedor en el keyring del SO |
+| DELETE | `/api/keys/{provider}` | Borra la API key de un proveedor |
+| GET | `/api/optimize/quants` | Cuantizaciones disponibles de un modelo para un motor |
+| GET | `/api/optimize/model-engines` | Motores recomendados para un modelo |
+| GET | `/api/quality/candidates` | Modelos con al menos dos cuantizaciones en disco (comparables) |
+| GET | `/api/quality/results` | Resultados de medidas de calidad (filtro `modelo` opcional) |
+| POST | `/api/quality/measure` | Lanza una medida de calidad |
+| GET | `/api/quality/measure/{job}/stream` | Progreso de una medida de calidad (stream) |
+| POST | `/api/quality/measure/{job}/cancel` | Cancela una medida de calidad en curso |
+| GET | `/api/modules` | Lista de módulos con su estado (encendido, dependencias, en uso) |
+| PUT | `/api/modules/{module_id}` | Enciende o apaga un módulo (arrastra sus dependencias) |
 | — | `/mcp` | Servidor MCP (HTTP streamable) para Claude Desktop / Cursor — ver [docs/MCP.md](docs/MCP.md) |
+
+> Las rutas de un módulo apagado responden `503` con `"code": "module_disabled"`. Ver [docs/MODULES.md](docs/MODULES.md).
 
 ---
 
@@ -581,6 +615,7 @@ El default es offline a propósito para que funcione en máquinas sin GPU ni API
 - Modelos GGUF: `%APPDATA%\InferBench\models\<repo>\<file>.gguf`
 - DB: `backend/data/inferbench.sqlite` ejecutando desde el código, `%APPDATA%\InferBench\inferbench.sqlite` en la app empaquetada. `INFERBENCH_DB_PATH` manda sobre las dos (lo usa el arnés de pruebas para no poder tocar tus datos)
 - Logs de motores nativos: `%APPDATA%\InferBench\logs\<engine>.log`
+- Estado de los módulos (encendidos o apagados): tabla `module_state` del mismo SQLite
 
 ### Estado de las runs en el Historial
 
@@ -627,7 +662,7 @@ instalaciones donde quedaron mal marcadas.
 
 ## Pendientes / siguientes pasos
 
-- Más cobertura de tests (ya hay 122 en `backend/tests/`: `compat`, `optimizer`, `quality`, `gguf_reader`, `multimodal`, `security`, `api`, `gpu_safety`, `keys`, `lookspan`, `multipart`, `speculative`, `benchmark_rigor`, `serve`, `mcp`, `image_serve`)
+- Más cobertura de tests (`backend/tests/` cubre `compat`, `optimizer`, `quality`, `gguf_reader`, `multimodal`, `security`, `api`, `gpu_safety`, `keys`, `lookspan`, `multipart`, `speculative`, `benchmark_rigor`, `serve`, `mcp`, `image_serve`)
 - Soporte de visión en motores Docker (vLLM/SGLang) y multimodal por API (gpt-4o); hoy la visión real corre en `llamacpp` nativo
 - **Generación de vídeo** (fase 2): stable-diffusion.cpp ya soporta Wan2.1/Wan2.2 y LTX; falta integrarlo (hoy solo imagen). Y métricas de generación en el modo Benchmark
 - Implementar `cache-reuse`, `--prio-batch` y resto de flags de tuning de llama.cpp
@@ -639,6 +674,8 @@ instalaciones donde quedaron mal marcadas.
 - [PROJECT_BRIEF.md](PROJECT_BRIEF.md) — visión, arquitectura, schemas de optimización por motor, fórmulas de compatibilidad
 - [docs/MCP.md](docs/MCP.md) — modo Serve / MCP: tools del servidor MCP, transportes stdio/HTTP, config de Claude Desktop / Cursor y troubleshooting
 - [docs/IMAGE.md](docs/IMAGE.md) — generación de imagen vía stable-diffusion.cpp: modelos soportados, requisitos de VRAM, archivos auxiliares de FLUX y troubleshooting
+- [docs/MODULES.md](docs/MODULES.md): módulos de la app, qué se enciende o se apaga, dependencias, API del panel Módulos y cómo añadir un módulo
+- [docs/AUDITORIA-2026-12.md](docs/AUDITORIA-2026-12.md): auditoría de arquitectura de diciembre de 2026, qué se revisó, qué se cambió y qué queda abierto
 - [docs/COMMUNITY-ROADMAP.md](docs/COMMUNITY-ROADMAP.md) — roadmap orientado a la comunidad (mejoras priorizadas que pide la gente)
 - [CLAUDE.md](CLAUDE.md) — convenciones de desarrollo y plan de hitos M1–M9
 

@@ -50,7 +50,7 @@ jobs:
           echo '```' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Ruff (lint)
-        run: uv run ruff check core api main.py tests
+        run: uv run ruff check core api modules main.py tests
 
       - name: Pytest
         run: uv run pytest -q

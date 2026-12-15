@@ -48,6 +48,14 @@ _BACKEND_DOWN = (
 )
 
 
+# Marca con la que el backend reconoce las llamadas de este servidor. Las tools llaman a
+# rutas de otros módulos (modelos, serve…) y por stdio ni pasan por `/mcp`, así que sin
+# ella apagar el módulo MCP en el panel no cortaría las tools. El nombre es el mismo que
+# `modules.registry.CLIENT_HEADER`; no se importa de allí porque este fichero no depende
+# del resto del backend (un test ata los dos valores).
+_CLIENT_HEADERS = {"x-inferbench-client": "mcp"}
+
+
 def backend_url() -> str:
     return os.environ.get("INFERBENCH_BACKEND_URL", "http://127.0.0.1:7777").rstrip("/")
 
@@ -55,7 +63,7 @@ def backend_url() -> str:
 async def _get(path: str, params: dict[str, Any] | None = None) -> Any:
     url = f"{backend_url()}{path}"
     try:
-        async with httpx.AsyncClient(timeout=DEFAULT_TIMEOUT) as client:
+        async with httpx.AsyncClient(timeout=DEFAULT_TIMEOUT, headers=_CLIENT_HEADERS) as client:
             r = await client.get(url, params=params)
             r.raise_for_status()
             return r.json()
@@ -72,7 +80,7 @@ async def _get(path: str, params: dict[str, Any] | None = None) -> Any:
 async def _post(path: str, body: dict[str, Any] | None = None) -> Any:
     url = f"{backend_url()}{path}"
     try:
-        async with httpx.AsyncClient(timeout=DEFAULT_TIMEOUT) as client:
+        async with httpx.AsyncClient(timeout=DEFAULT_TIMEOUT, headers=_CLIENT_HEADERS) as client:
             r = await client.post(url, json=body or {})
             # 409/4xx llevan un mensaje útil del backend → propágalo legible.
             if r.status_code >= 400:

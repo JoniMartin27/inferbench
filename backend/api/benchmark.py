@@ -18,6 +18,7 @@ from core import lookspan
 from core.benchmark import BenchmarkRequest, BenchmarkRunner
 from core.hardware import detect_hardware
 from db import BenchmarkResult, BenchmarkRun, get_session
+from modules import state as module_state
 
 router = APIRouter(prefix="/api/benchmark", tags=["benchmark"])
 
@@ -96,7 +97,33 @@ def _merge_resolved_opts(opts_json: str | None, resolved: dict[str, Any]) -> str
         return opts_json
 
 
+# Runs que están ejecutándose AHORA. `_RUNNERS` no sirve para saberlo: un runner se queda
+# ahí hasta que alguien consume su stream, haya terminado o no.
+_ACTIVE: set[str] = set()
+
+
+def active_work() -> str | None:
+    """Motivo por el que el módulo de benchmark no se puede apagar ahora, o None.
+
+    Un barrido cuenta aunque esté entre dos runs: su bucle lanza la siguiente por dentro,
+    sin pasar por HTTP, así que la guarda de rutas no lo pararía.
+    """
+    if _ACTIVE:
+        return "A benchmark is running. Stop it or wait for it to finish."
+    if any(not s.completed for s in _SWEEPS.values()):
+        return "A quantization sweep is running. Stop it or wait for it to finish."
+    return None
+
+
 async def _run_and_persist(runner: BenchmarkRunner) -> None:
+    _ACTIVE.add(runner.run_id)
+    try:
+        await _run_and_persist_inner(runner)
+    finally:
+        _ACTIVE.discard(runner.run_id)
+
+
+async def _run_and_persist_inner(runner: BenchmarkRunner) -> None:
     lock = _engine_lock(runner.req.engine)
     if lock.locked():
         runner.queue.put_nowait(
@@ -120,7 +147,10 @@ async def _run_and_persist(runner: BenchmarkRunner) -> None:
             s.add(BenchmarkResult(run_id=runner.run_id, **r.model_dump()))
         s.commit()
 
-    # Observabilidad opt-in: exporta el run como trace a lookspan (best-effort, no rompe nada)
+    # Observabilidad opt-in: exporta el run como trace a lookspan (best-effort, no rompe nada).
+    # Además de `LOOKSPAN_ENDPOINT`, el módulo tiene que estar activo en el panel.
+    if not module_state.is_enabled("lookspan"):
+        return
     await lookspan.export_run(
         runner.run_id,
         runner.req.engine,
@@ -175,31 +205,35 @@ async def start_sweep(req: SweepRequest) -> StartSweepResponse:
             _SWEEPS.pop(k, None)
 
     async def runner_loop():
-        for quant in req.quants:
-            if state.cancelled:
-                break
-            sub_req = req.base.model_copy(update={"quant": quant})
-            runner = BenchmarkRunner(sub_req)
-            _RUNNERS[runner.run_id] = runner
-            _prune_runners()
-            state.current = runner.run_id
-            state.runs.append(SweepRunRef(run_id=runner.run_id, quant=quant))
-            with get_session() as s:
-                s.add(
-                    BenchmarkRun(
-                        id=runner.run_id,
-                        ts=int(time.time()),
-                        engine=sub_req.engine,
-                        hw_json=detect_hardware().model_dump_json(),
-                        opts_json=sub_req.model_dump_json(exclude={"api_key"}),
-                        notes=f"[sweep {sweep_id}] {sub_req.notes}".strip(),
-                        status="running",
+        # El finally es lo que suelta el módulo: sin él, un barrido que revienta dejaría
+        # `benchmark` como ocupado (409 al apagarlo) hasta reiniciar el backend.
+        try:
+            for quant in req.quants:
+                if state.cancelled:
+                    break
+                sub_req = req.base.model_copy(update={"quant": quant})
+                runner = BenchmarkRunner(sub_req)
+                _RUNNERS[runner.run_id] = runner
+                _prune_runners()
+                state.current = runner.run_id
+                state.runs.append(SweepRunRef(run_id=runner.run_id, quant=quant))
+                with get_session() as s:
+                    s.add(
+                        BenchmarkRun(
+                            id=runner.run_id,
+                            ts=int(time.time()),
+                            engine=sub_req.engine,
+                            hw_json=detect_hardware().model_dump_json(),
+                            opts_json=sub_req.model_dump_json(exclude={"api_key"}),
+                            notes=f"[sweep {sweep_id}] {sub_req.notes}".strip(),
+                            status="running",
+                        )
                     )
-                )
-                s.commit()
-            await _run_and_persist(runner)
-        state.current = None
-        state.completed = True
+                    s.commit()
+                await _run_and_persist(runner)
+        finally:
+            state.current = None
+            state.completed = True
 
     asyncio.create_task(runner_loop())
     return StartSweepResponse(sweep_id=sweep_id, runs_planned=len(req.quants))

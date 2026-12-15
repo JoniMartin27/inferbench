@@ -35,7 +35,7 @@ Tu rama debe pasar lo mismo que el CI:
 ```bash
 # Backend
 cd backend
-ruff check core api main.py tests   # lint
+ruff check core api modules main.py tests   # lint
 pytest -q                            # tests
 
 # Frontend (desde la raíz)

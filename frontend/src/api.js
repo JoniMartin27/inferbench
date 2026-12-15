@@ -42,6 +42,11 @@ export function humanizeError(err, fallback = "Algo salió mal") {
 export const api = {
   health: () => request("/api/health"),
 
+  // Módulos activables (panel de control). setModule devuelve { changed, modules }.
+  listModules: () => request("/api/modules"),
+  setModule: (id, enabled) =>
+    request(`/api/modules/${id}`, { method: "PUT", body: JSON.stringify({ enabled }) }),
+
   // Hardware
   hardware: () => request("/api/hardware"),
 

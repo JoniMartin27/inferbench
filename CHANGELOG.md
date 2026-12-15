@@ -6,6 +6,21 @@ Todos los cambios notables de InferBench. El formato sigue
 
 ## [Unreleased]
 
+### Añadido
+- **Panel «Módulos»** en el menú lateral y endpoints `GET /api/modules` y `PUT /api/modules/{id}`.
+  Cada función de la app se enciende o se apaga, arrastrando sus dependencias. Ver
+  [docs/MODULES.md](docs/MODULES.md).
+- **Test de paridad de traducciones** en el frontend: falla si una clave falta en inglés o en
+  español.
+- `core/benchmark.py` empieza a repartirse en `core/bench/` (prompts y scorers).
+
+### Cambiado
+- Las rutas de un módulo apagado responden `503` con `code: "module_disabled"`.
+- El servidor MCP se corta entero con su módulo. Con `mcp` apagado, `/mcp` y las tools (HTTP y
+  stdio) reciben `503`.
+- Los «Modos / Features» de Ajustes desaparecen. Su preferencia guardada en el navegador se
+  traduce sola a módulos apagados la primera vez que arranca la app nueva.
+
 ## [0.3.0] - 2026-08-19
 
 Versión de precisión: lo que InferBench recomienda ahora se apoya en lo que ha **medido**,

@@ -13,7 +13,7 @@
 
 ## Checklist
 
-- [ ] `ruff check core api main.py tests` pasa (backend)
+- [ ] `ruff check core api modules main.py tests` pasa (backend)
 - [ ] `pytest -q` pasa (backend)
 - [ ] `npm run build --workspace frontend` compila (frontend)
 - [ ] He añadido/actualizado tests si toqué lógica en `core/`

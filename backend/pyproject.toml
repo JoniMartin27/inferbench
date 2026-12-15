@@ -41,7 +41,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["api", "core", "engines", "modules"]
+packages = ["api", "core", "core.bench", "engines", "modules"]
 include-package-data = false
 py-modules = ["main"]
 

@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { api, humanizeError } from "../api";
 import { useT } from "../i18n/index.jsx";
+import { useModules } from "../modules.jsx";
 import { useToast } from "../components/toast.jsx";
 import {
   PageHeader,
@@ -28,6 +29,7 @@ import {
 
 export default function Dashboard({ onNavigate }) {
   const t = useT();
+  const { isEnabled } = useModules();
   const toast = useToast();
   const [hw, setHw] = useState(null);
   const [engines, setEngines] = useState([]);
@@ -40,7 +42,7 @@ export default function Dashboard({ onNavigate }) {
     Promise.all([
       api.hardware().catch(() => null),
       api.listEngines().catch(() => []),
-      api.listHistory().catch(() => []),
+      (isEnabled("history") ? api.listHistory() : Promise.resolve([])).catch(() => []),
       api.getRecommendations(15).catch(() => []),
     ])
       .then(([h, e, hist, recRows]) => {

@@ -9,6 +9,7 @@ import { history } from "./views/history.js";
 import { settings } from "./views/settings.js";
 import { serve } from "./views/serve.js";
 import { quality } from "./views/quality.js";
+import { modules } from "./views/modules.js";
 
 export const es = {
   guide: guide.es,
@@ -20,6 +21,7 @@ export const es = {
   settings: settings.es,
   serve: serve.es,
   quality: quality.es,
+  modules: modules.es,
   common: {
     retry: "Reintentar",
     loading: "Cargando…",
@@ -67,6 +69,7 @@ export const es = {
       serve: "Serve / MCP",
       quality: "Calidad",
       history: "Historial",
+      modules: "Módulos",
       settings: "Ajustes",
     },
     benchmarkRunning: "Benchmark en curso",

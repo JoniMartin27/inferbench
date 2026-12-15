@@ -100,6 +100,18 @@ class BenchmarkResult(SQLModel, table=True):
     scorer: str = ""  # checks | checklist | code-exec | heuristic | llm:self | llm:api
 
 
+class ModuleState(SQLModel, table=True):
+    """Módulos que el usuario ha encendido o apagado desde el panel de control.
+
+    Sin fila = encendido (ver `modules/state.py`). Tabla nueva: la crea `create_all`, no
+    hace falta migración. Aquí no va ningún secreto: solo ids y un booleano.
+    """
+
+    __tablename__ = "module_state"
+    id: str = Field(primary_key=True)
+    enabled: bool = True
+
+
 # Columnas añadidas tras la v0 de la tabla. create_all no altera tablas existentes, así que
 # las añadimos a mano (idempotente). (columna, tipo SQL).
 _RESULT_MIGRATIONS = [

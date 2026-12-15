@@ -18,6 +18,7 @@ from core import lookspan
 from core.benchmark import BenchmarkRequest, BenchmarkRunner
 from core.hardware import detect_hardware
 from db import BenchmarkResult, BenchmarkRun, get_session
+from modules import state as module_state
 
 router = APIRouter(prefix="/api/benchmark", tags=["benchmark"])
 
@@ -96,7 +97,33 @@ def _merge_resolved_opts(opts_json: str | None, resolved: dict[str, Any]) -> str
         return opts_json
 
 
+# Runs que están ejecutándose AHORA. `_RUNNERS` no sirve para saberlo: un runner se queda
+# ahí hasta que alguien consume su stream, haya terminado o no.
+_ACTIVE: set[str] = set()
+
+
+def active_work() -> str | None:
+    """Motivo por el que el módulo de benchmark no se puede apagar ahora, o None.
+
+    Un barrido cuenta aunque esté entre dos runs: su bucle lanza la siguiente por dentro,
+    sin pasar por HTTP, así que la guarda de rutas no lo pararía.
+    """
+    if _ACTIVE:
+        return "A benchmark is running. Stop it or wait for it to finish."
+    if any(not s.completed for s in _SWEEPS.values()):
+        return "A quantization sweep is running. Stop it or wait for it to finish."
+    return None
+
+
 async def _run_and_persist(runner: BenchmarkRunner) -> None:
+    _ACTIVE.add(runner.run_id)
+    try:
+        await _run_and_persist_inner(runner)
+    finally:
+        _ACTIVE.discard(runner.run_id)
+
+
+async def _run_and_persist_inner(runner: BenchmarkRunner) -> None:
     lock = _engine_lock(runner.req.engine)
     if lock.locked():
         runner.queue.put_nowait(
@@ -120,7 +147,10 @@ async def _run_and_persist(runner: BenchmarkRunner) -> None:
             s.add(BenchmarkResult(run_id=runner.run_id, **r.model_dump()))
         s.commit()
 
-    # Observabilidad opt-in: exporta el run como trace a lookspan (best-effort, no rompe nada)
+    # Observabilidad opt-in: exporta el run como trace a lookspan (best-effort, no rompe nada).
+    # Además de `LOOKSPAN_ENDPOINT`, el módulo tiene que estar activo en el panel.
+    if not module_state.is_enabled("lookspan"):
+        return
     await lookspan.export_run(
         runner.run_id,
         runner.req.engine,

@@ -9,17 +9,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from loguru import logger
 
-from api.hardware import router as hardware_router
-from api.engines import router as engines_router
-from api.models import router as models_router
-from api.benchmark import router as benchmark_router
-from api.history import router as history_router
-from api.keys import router as keys_router
-from api.optimize import router as optimize_router
-from api.quality import router as quality_router
-from api.serve import router as serve_router
+from api.modules import router as modules_router
 from core.docker_mgr import availability as docker_availability
 from db import init_db, reconcile_orphan_runs
+from modules import registry as module_registry
+from modules import state as module_state
 
 
 @asynccontextmanager
@@ -70,6 +64,44 @@ def _hostname(host_header: str) -> str:
     return h.split(":", 1)[0]
 
 
+def _disabled_module_for(request: Request) -> str | None:
+    """Id del módulo apagado que impide atender esta petición, o None si puede pasar.
+
+    Se decide EN CADA PETICIÓN, no al montar: las rutas están siempre montadas y lo único
+    que cambia es si se atienden. Desmontar routers en caliente no es fiable en Starlette y
+    dejaría a `/mcp` sin su gestor de sesiones.
+    """
+    owner = module_registry.module_for_path(request.url.path)
+    if owner is not None and not module_state.is_enabled(owner.id):
+        return owner.id
+    # Las tools de MCP llegan como peticiones normales a rutas de OTROS módulos (y por
+    # stdio ni pasan por /mcp). Se reconocen por la cabecera que pone `mcp_server.py`.
+    if request.headers.get(module_registry.CLIENT_HEADER) == "mcp" and not (
+        module_state.is_enabled("mcp")
+    ):
+        return "mcp"
+    return None
+
+
+# Se registra ANTES que la guarda de DNS-rebinding para quedar por dentro de ella: un Host
+# no permitido se rechaza sin llegar a consultar el estado de los módulos.
+@app.middleware("http")
+async def _block_disabled_modules(request: Request, call_next):
+    # El preflight de CORS no lleva la cabecera de cliente ni ejecuta nada: que pase.
+    if request.method != "OPTIONS":
+        disabled = _disabled_module_for(request)
+        if disabled is not None:
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "detail": f"Module '{disabled}' is disabled. Enable it in the Modules panel.",
+                    "code": "module_disabled",
+                    "module": disabled,
+                },
+            )
+    return await call_next(request)
+
+
 @app.middleware("http")
 async def _block_dns_rebinding(request: Request, call_next):
     host = request.headers.get("host")
@@ -102,15 +134,13 @@ async def health():
     return {"status": "ok", "version": __version__, "docker": docker_status}
 
 
-app.include_router(hardware_router)
-app.include_router(engines_router)
-app.include_router(models_router)
-app.include_router(benchmark_router)
-app.include_router(history_router)
-app.include_router(keys_router)
-app.include_router(optimize_router)
-app.include_router(serve_router)
-app.include_router(quality_router)
+# Los routers salen del registro de módulos, y se montan AL IMPORTAR este fichero (no en el
+# lifespan): hay tests que construyen `TestClient(app)` sin `with`, y un montaje perezoso
+# los dejaría en 404. Si un módulo está apagado lo decide la guarda de arriba, por petición.
+for _module in module_registry.MODULES:
+    for _router in _module.routers:
+        app.include_router(_router)
+app.include_router(modules_router)
 
 
 # Servidor MCP por HTTP (streamable). Cualquier cliente MCP (Claude Desktop/Cursor) puede

@@ -16,9 +16,11 @@ import {
 import { api } from "../api";
 import { PageHeader, Card, Button, Badge, Skeleton } from "../components/ui.jsx";
 import { useT } from "../i18n/index.jsx";
+import { useModules } from "../modules.jsx";
 
 export default function GuideView({ onNavigate }) {
   const t = useT();
+  const { isEnabled } = useModules();
   const [state, setState] = useState({
     hw: null,
     engines: [],
@@ -33,7 +35,7 @@ export default function GuideView({ onNavigate }) {
       api.hardware().catch(() => null),
       api.listEngines().catch(() => []),
       api.listLocalModels().catch(() => []),
-      api.listHistory().catch(() => []),
+      (isEnabled("history") ? api.listHistory() : Promise.resolve([])).catch(() => []),
     ]).then(([hw, engines, localModels, history]) => {
       if (!cancelled) setState({ hw, engines, localModels, history, loading: false });
     });

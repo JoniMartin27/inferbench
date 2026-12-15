@@ -28,6 +28,7 @@ import {
 } from "../components/ui.jsx";
 import { useToast } from "../components/toast.jsx";
 import { useT } from "../i18n/index.jsx";
+import { useModules } from "../modules.jsx";
 
 const QUANTS = ["Q8_0", "Q6_K", "Q5_K_M", "Q4_K_M", "Q3_K_M", "Q2_K"];
 const POLL_MS = 2000;
@@ -60,6 +61,7 @@ function phaseLabelKey(phase) {
 export default function ServeView() {
   const t = useT();
   const toast = useToast();
+  const { isEnabled } = useModules();
 
   // Selección de modelo
   const [source, setSource] = useState("catalog"); // catalog | recommend
@@ -339,7 +341,7 @@ export default function ServeView() {
         )}
 
         {/* === Conectar por MCP === */}
-        <McpCard t={t} toast={toast} className="lg:col-span-2" />
+        {isEnabled("mcp") && <McpCard t={t} toast={toast} className="lg:col-span-2" />}
       </div>
     </>
   );

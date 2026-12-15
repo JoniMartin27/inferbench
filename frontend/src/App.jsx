@@ -1,4 +1,4 @@
-import { Component, Suspense, lazy, useEffect, useState } from "react";
+import { Component, Suspense, lazy, useEffect, useRef, useState } from "react";
 import {
   LayoutDashboard,
   Cpu,
@@ -10,12 +10,15 @@ import {
   Activity,
   Server,
   Ruler,
+  Puzzle,
 } from "lucide-react";
 import { api } from "./api";
 import { useBenchmarkRun } from "./useBenchmarkRun";
 import { ToastProvider } from "./components/toast.jsx";
 import { Button, Spinner } from "./components/ui.jsx";
 import { useT } from "./i18n/index.jsx";
+import { useModules } from "./modules.jsx";
+import { VIEW_MODULE } from "./lib/modules.js";
 
 // Vistas cargadas bajo demanda (code-splitting): el chunk pesado de recharts (gráficos de
 // Historial/Benchmark) ya no entra en el bundle inicial → arranque más rápido de la app.
@@ -27,6 +30,7 @@ const BenchmarkView = lazy(() => import("./views/BenchmarkView.jsx"));
 const ServeView = lazy(() => import("./views/ServeView.jsx"));
 const QualityView = lazy(() => import("./views/QualityView.jsx"));
 const HistoryView = lazy(() => import("./views/HistoryView.jsx"));
+const ModulesView = lazy(() => import("./views/ModulesView.jsx"));
 const SettingsView = lazy(() => import("./views/SettingsView.jsx"));
 
 // Boundary para los chunks lazy: si un import() de vista falla (chunk no carga tras un
@@ -64,42 +68,25 @@ const NAV_GROUPS = [
   {
     labelKey: "app.nav.workflow",
     items: [
-      { id: "dashboard", labelKey: "app.nav.dashboard", icon: LayoutDashboard, View: Dashboard, mode: "benchmark" },
-      { id: "models", labelKey: "app.nav.models", icon: Boxes, View: ModelsView, mode: "benchmark" },
-      { id: "engines", labelKey: "app.nav.engines", icon: Cpu, View: EnginesView, mode: "benchmark" },
-      { id: "benchmark", labelKey: "app.nav.benchmark", icon: PlayCircle, View: BenchmarkView, mode: "benchmark" },
-      { id: "serve", labelKey: "app.nav.serve", icon: Server, View: ServeView, mode: "serve" },
-      { id: "quality", labelKey: "app.nav.quality", icon: Ruler, View: QualityView, mode: "benchmark" },
+      { id: "dashboard", labelKey: "app.nav.dashboard", icon: LayoutDashboard, View: Dashboard },
+      { id: "models", labelKey: "app.nav.models", icon: Boxes, View: ModelsView },
+      { id: "engines", labelKey: "app.nav.engines", icon: Cpu, View: EnginesView },
+      { id: "benchmark", labelKey: "app.nav.benchmark", icon: PlayCircle, View: BenchmarkView },
+      { id: "serve", labelKey: "app.nav.serve", icon: Server, View: ServeView },
+      { id: "quality", labelKey: "app.nav.quality", icon: Ruler, View: QualityView },
     ],
   },
   {
     labelKey: "app.nav.data",
     items: [
-      { id: "history", labelKey: "app.nav.history", icon: HistoryIcon, View: HistoryView, mode: "benchmark" },
+      { id: "history", labelKey: "app.nav.history", icon: HistoryIcon, View: HistoryView },
+      { id: "modules", labelKey: "app.nav.modules", icon: Puzzle, View: ModulesView },
       { id: "settings", labelKey: "app.nav.settings", icon: Settings, View: SettingsView },
     ],
   },
 ];
 
 const ALL_NAV = NAV_GROUPS.flatMap((g) => g.items);
-
-// Modos / Features unificados. Cada ítem de nav declara su `mode`; los que no lo tengan
-// (p.ej. settings) están SIEMPRE visibles. Persistido en localStorage por SettingsView.
-// Default: ambos modos ON. Invariante: nunca ambos OFF (se fuerza en getModes/SettingsView).
-const MODES_KEY = "inferbench:modes";
-
-export function getModes() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(MODES_KEY) || "{}");
-    const benchmark = raw.benchmark !== false; // default ON
-    const serve = raw.serve !== false; // default ON
-    // Invariante: al menos un modo activo. Si ambos quedaron OFF, reactiva benchmark.
-    if (!benchmark && !serve) return { benchmark: true, serve: false };
-    return { benchmark, serve };
-  } catch {
-    return { benchmark: true, serve: true };
-  }
-}
 
 export default function App() {
   const t = useT();
@@ -109,53 +96,57 @@ export default function App() {
   const [navPayload, setNavPayload] = useState(null);
   const [health, setHealth] = useState({ status: "checking" });
   const [counts, setCounts] = useState({ history: 0, models: 0, engines: 0 });
-  const [modes, setModes] = useState(getModes);
+  // Módulos activables: el estado vive en el backend (panel «Módulos»). `VIEW_MODULE` dice
+  // de qué módulo depende cada vista; las que no aparecen ahí se ven siempre.
+  const { modules, ready: modulesReady, isEnabled } = useModules();
+  const viewOn = (id) => !VIEW_MODULE[id] || isEnabled(VIEW_MODULE[id]);
   // Estado del benchmark a nivel App: sobrevive al cambio de pestaña
   const benchmark = useBenchmarkRun();
 
-  // Re-lee los modos cuando SettingsView los cambia (evento propio, misma pestaña) o
-  // cuando se editan en otra ventana (storage event).
-  useEffect(() => {
-    const sync = () => setModes(getModes());
-    window.addEventListener("inferbench:modes-changed", sync);
-    window.addEventListener("storage", sync);
-    return () => {
-      window.removeEventListener("inferbench:modes-changed", sync);
-      window.removeEventListener("storage", sync);
-    };
-  }, []);
-
-  // Nav visible según los modos activos. Los ítems sin `mode` (settings) siempre se ven.
   const navGroups = NAV_GROUPS.map((g) => ({
     ...g,
-    items: g.items.filter((it) => !it.mode || modes[it.mode]),
+    items: g.items.filter((it) => viewOn(it.id)),
   })).filter((g) => g.items.length > 0);
-  const visibleIds = navGroups.flatMap((g) => g.items.map((it) => it.id));
 
-  // Si la vista activa pertenece a un modo desactivado, salta a la primera visible.
+  // Si apagan el módulo de la vista que se está viendo (desde aquí, otra ventana o un
+  // cliente MCP), se va al panel, que es donde se puede volver a encender.
   useEffect(() => {
-    if (!visibleIds.includes(active)) {
-      setActive(visibleIds[0] || "settings");
+    if (!viewOn(active)) {
+      setNavPayload({ blockedModule: VIEW_MODULE[active] });
+      setActive("modules");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [modes]);
+  }, [modules, active]);
 
   useEffect(() => {
     localStorage.setItem("inferbench:lastView", active);
   }, [active]);
 
+  // Los atajos de otras vistas (Guía, Dashboard…) también pasan por aquí: sin esta
+  // comprobación abrían una vista cuyo módulo está apagado.
   const navigate = (view, payload = null) => {
+    if (!viewOn(view)) {
+      setActive("modules");
+      setNavPayload({ blockedModule: VIEW_MODULE[view] });
+      return;
+    }
     setActive(view);
     setNavPayload(payload);
   };
 
+  // El sondeo no pregunta por el historial si su módulo está apagado: contestaría 503.
+  const historyOn = useRef(true);
+  historyOn.current = isEnabled("history");
+
   useEffect(() => {
+    // Hasta saber qué módulos hay encendidos no se sondea nada.
+    if (!modulesReady) return undefined;
     let cancelled = false;
     const tick = async () => {
       try {
         const [h, hist, models, engines] = await Promise.all([
           api.health().catch(() => ({ status: "offline" })),
-          api.listHistory().catch(() => []),
+          historyOn.current ? api.listHistory().catch(() => []) : [],
           api.listModels().catch(() => []),
           api.listEngines().catch(() => []),
         ]);
@@ -172,9 +163,15 @@ export default function App() {
       cancelled = true;
       clearInterval(id);
     };
-  }, []);
+  }, [modulesReady]);
 
-  const Current = ALL_NAV.find((n) => n.id === active)?.View || Dashboard;
+  // Una vista que depende de un módulo no se pinta hasta saber si está encendido: si no,
+  // al recargar llamaría a rutas apagadas antes de que el efecto de arriba la saque.
+  const waiting = !modulesReady && !!VIEW_MODULE[active];
+  // `shown` y no `active`: entre que llega el estado y corre el efecto que redirige hay un
+  // render, y en él no debe montarse la vista de un módulo apagado.
+  const shown = viewOn(active) ? active : "modules";
+  const Current = ALL_NAV.find((n) => n.id === shown)?.View || Dashboard;
   const dockerDown = health.status === "ok" && health.docker && health.docker.available === false;
 
   return (
@@ -303,12 +300,18 @@ export default function App() {
                   </div>
                 }
               >
-                <Current
-                  dockerDown={dockerDown}
-                  onNavigate={navigate}
-                  navPayload={navPayload}
-                  benchmark={benchmark}
-                />
+                {waiting ? (
+                  <div className="flex h-full items-center justify-center text-slate-500">
+                    <Spinner className="text-indigo-400" />
+                  </div>
+                ) : (
+                  <Current
+                    dockerDown={dockerDown}
+                    onNavigate={navigate}
+                    navPayload={navPayload}
+                    benchmark={benchmark}
+                  />
+                )}
               </Suspense>
             </ViewErrorBoundary>
           </main>

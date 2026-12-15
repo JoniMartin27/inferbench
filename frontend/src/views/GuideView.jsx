@@ -20,7 +20,7 @@ import { useModules } from "../modules.jsx";
 
 export default function GuideView({ onNavigate }) {
   const t = useT();
-  const { isEnabled } = useModules();
+  const { isEnabled, ready } = useModules();
   const [state, setState] = useState({
     hw: null,
     engines: [],
@@ -30,6 +30,8 @@ export default function GuideView({ onNavigate }) {
   });
 
   useEffect(() => {
+    // Hasta saber qué módulos hay encendidos no se pide nada: evita un 503 del historial.
+    if (!ready) return undefined;
     let cancelled = false;
     Promise.all([
       api.hardware().catch(() => null),
@@ -42,7 +44,8 @@ export default function GuideView({ onNavigate }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready]);
 
   const { hw, engines, localModels, history, loading } = state;
 

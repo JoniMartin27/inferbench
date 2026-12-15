@@ -66,7 +66,9 @@ Este documento recoge qué se miró, qué se encontró, qué se cambió y qué q
 - Vista **Módulos** en la app, que sustituye a los dos modos de Ajustes. La preferencia
   anterior se migra sola.
 - `navigate()` respeta los módulos; desaparecen la clave duplicada y el import circular.
-- 21 tests nuevos en el backend y 9 en el frontend, entre ellos la paridad de traducciones.
+- 42 tests nuevos en el backend y 9 en el frontend, entre ellos la paridad de traducciones.
+- Un barrido de cuantización que termina con una excepción ya no deja el módulo `benchmark`
+  marcado como ocupado.
 
 Cómo funciona y cómo añadir un módulo: [MODULES.md](MODULES.md).
 
@@ -84,6 +86,24 @@ Cómo funciona y cómo añadir un módulo: [MODULES.md](MODULES.md).
 - Este documento y `MODULES.md`.
 - README, `docs/MCP.md`, `CONTRIBUTING.md` y `CHANGELOG.md` puestos al día.
 - Las reglas del proyecto pasan a `AGENTS.md`.
+
+### 4. Cómo se validó
+
+- **Tests mutados.** Se aplicaron 54 cambios deliberados, de uno en uno, al registro, al
+  estado, a la API y a la guarda (permitir apagar un módulo base, cortar solo las peticiones
+  `GET`, no mirar si un módulo está ocupado...). Los que la suite no detectaba se
+  convirtieron en tests: de ahí salen la mitad de los 42.
+- **Interfaz mirada.** El panel se revisó renderizado, en castellano y en inglés, a tres
+  tamaños de ventana y solo con teclado. De esa revisión salen el foco que se conserva al
+  accionar un interruptor, los mensajes de módulo ocupado y de backend caído en el idioma
+  de la interfaz, y el descarte de un listado pedido antes de un cambio.
+- **Corte de `core/benchmark.py`.** Los 23 nombres movidos se compararon por AST y por
+  texto con la versión anterior, y se puntuaron 600 respuestas con los cuatro scorers en
+  ambas versiones: mismas notas. De paso se añadieron 12 tests sobre comportamiento de los
+  scorers que no estaba cubierto.
+- **Sin cubrir:** el binario empaquetado no se construyó (se comprobó que el grafo de
+  PyInstaller incluye los paquetes nuevos), y el servidor MCP se probó por HTTP y con un
+  transporte simulado, no con un cliente MCP real.
 
 ## Lo que queda abierto
 

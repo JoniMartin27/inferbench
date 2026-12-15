@@ -205,31 +205,35 @@ async def start_sweep(req: SweepRequest) -> StartSweepResponse:
             _SWEEPS.pop(k, None)
 
     async def runner_loop():
-        for quant in req.quants:
-            if state.cancelled:
-                break
-            sub_req = req.base.model_copy(update={"quant": quant})
-            runner = BenchmarkRunner(sub_req)
-            _RUNNERS[runner.run_id] = runner
-            _prune_runners()
-            state.current = runner.run_id
-            state.runs.append(SweepRunRef(run_id=runner.run_id, quant=quant))
-            with get_session() as s:
-                s.add(
-                    BenchmarkRun(
-                        id=runner.run_id,
-                        ts=int(time.time()),
-                        engine=sub_req.engine,
-                        hw_json=detect_hardware().model_dump_json(),
-                        opts_json=sub_req.model_dump_json(exclude={"api_key"}),
-                        notes=f"[sweep {sweep_id}] {sub_req.notes}".strip(),
-                        status="running",
+        # El finally es lo que suelta el módulo: sin él, un barrido que revienta dejaría
+        # `benchmark` como ocupado (409 al apagarlo) hasta reiniciar el backend.
+        try:
+            for quant in req.quants:
+                if state.cancelled:
+                    break
+                sub_req = req.base.model_copy(update={"quant": quant})
+                runner = BenchmarkRunner(sub_req)
+                _RUNNERS[runner.run_id] = runner
+                _prune_runners()
+                state.current = runner.run_id
+                state.runs.append(SweepRunRef(run_id=runner.run_id, quant=quant))
+                with get_session() as s:
+                    s.add(
+                        BenchmarkRun(
+                            id=runner.run_id,
+                            ts=int(time.time()),
+                            engine=sub_req.engine,
+                            hw_json=detect_hardware().model_dump_json(),
+                            opts_json=sub_req.model_dump_json(exclude={"api_key"}),
+                            notes=f"[sweep {sweep_id}] {sub_req.notes}".strip(),
+                            status="running",
+                        )
                     )
-                )
-                s.commit()
-            await _run_and_persist(runner)
-        state.current = None
-        state.completed = True
+                    s.commit()
+                await _run_and_persist(runner)
+        finally:
+            state.current = None
+            state.completed = True
 
     asyncio.create_task(runner_loop())
     return StartSweepResponse(sweep_id=sweep_id, runs_planned=len(req.quants))

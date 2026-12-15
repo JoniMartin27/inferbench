@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Lock, Puzzle, CircleAlert } from "lucide-react";
 import { humanizeError } from "../api";
-import { PageHeader, Card, Badge, Empty, Skeleton } from "../components/ui.jsx";
+import { PageHeader, Card, Badge, Button, Empty, Skeleton } from "../components/ui.jsx";
 import { useToast } from "../components/toast.jsx";
 import { useT } from "../i18n/index.jsx";
 import { useModules } from "../modules.jsx";
@@ -11,7 +11,7 @@ import { useModules } from "../modules.jsx";
 export default function ModulesView({ navPayload }) {
   const t = useT();
   const toast = useToast();
-  const { modules, setModule } = useModules();
+  const { modules, ready, refresh, setModule } = useModules();
   const [pending, setPending] = useState(null);
 
   // Nombre/descripcion traducidos; si la UI aún no conoce un módulo nuevo del backend,
@@ -28,6 +28,7 @@ export default function ModulesView({ navPayload }) {
   };
 
   const toggle = async (m) => {
+    if (pending) return;
     setPending(m.id);
     try {
       const res = await setModule(m.id, !m.enabled);
@@ -37,7 +38,20 @@ export default function ModulesView({ navPayload }) {
         toast.info(t("modules.toast.alsoChanged", { names: others.map(nameOf).join(", ") }));
       }
     } catch (e) {
-      toast.error(humanizeError(e, t("modules.toast.error")));
+      const msg = e?.message || "";
+      if (/^HTTP 409\b/.test(msg)) {
+        // Ocupado: el backend contesta en inglés; aquí va el motivo en el idioma de la UI.
+        const reason = t(`modules.busy.${m.id}`);
+        toast.error(
+          t("modules.toast.busy", { name: name(m) }) +
+            (reason === `modules.busy.${m.id}` ? "" : ` ${reason}`),
+        );
+        refresh();
+      } else if (/failed to fetch|networkerror|load failed/i.test(msg)) {
+        toast.error(t("modules.toast.offline"));
+      } else {
+        toast.error(humanizeError(e, t("modules.toast.error")));
+      }
     } finally {
       setPending(null);
     }
@@ -45,13 +59,14 @@ export default function ModulesView({ navPayload }) {
 
   const core = modules?.filter((m) => m.core) || [];
   const features = modules?.filter((m) => !m.core) || [];
-  const blocked = navPayload?.blockedModule;
+  // El aviso de «vista apagada» se retira en cuanto ese módulo vuelve a estar encendido.
+  const blocked = modules?.find((m) => m.id === navPayload?.blockedModule && !m.enabled)?.id;
 
   return (
     <>
       <PageHeader title={t("modules.header.title")} subtitle={t("modules.header.subtitle")} />
       <div className="grid gap-6 p-8">
-        {blocked && modules && (
+        {blocked && (
           <div
             role="status"
             className="flex items-center gap-2 rounded-lg border border-amber-700/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200"
@@ -63,7 +78,19 @@ export default function ModulesView({ navPayload }) {
 
         <Card title={t("modules.features.title")} icon={Puzzle}>
           <p className="mb-4 text-xs text-slate-500">{t("modules.features.hint")}</p>
-          {!modules && (
+          {!modules && ready && (
+            <Empty
+              icon={CircleAlert}
+              title={t("modules.offline.title")}
+              body={t("modules.offline.body")}
+              action={
+                <Button variant="ghost" size="sm" onClick={refresh}>
+                  {t("modules.offline.retry")}
+                </Button>
+              }
+            />
+          )}
+          {!modules && !ready && (
             <div className="space-y-2">
               <Skeleton className="h-16 w-full" />
               <Skeleton className="h-16 w-full" />
@@ -88,7 +115,8 @@ export default function ModulesView({ navPayload }) {
                 routesLabel={t("modules.routes")}
                 noRoutesLabel={t("modules.noRoutes")}
                 busyLabel={t("modules.badge.busy")}
-                disabled={pending != null || (m.enabled && !!m.busy)}
+                disabled={m.enabled && !!m.busy}
+                pending={pending != null}
                 onToggle={() => toggle(m)}
               />
             ))}
@@ -128,8 +156,10 @@ function ModuleRow({
   busyLabel,
   lockedLabel,
   disabled,
+  pending,
   onToggle,
 }) {
+  const busyId = busyText ? `module-busy-${m.id}` : undefined;
   return (
     <div
       data-module={m.id}
@@ -148,8 +178,12 @@ function ModuleRow({
           )}
         </div>
         <div className="mt-0.5 text-xs text-slate-500">{description}</div>
-        {busyText && <div className="mt-1 text-xs text-amber-300/90">{busyText}</div>}
-        <div className="mt-1 break-words font-mono text-[10px] text-slate-600">
+        {busyText && (
+          <div id={busyId} className="mt-1 text-xs text-amber-300/90">
+            {busyText}
+          </div>
+        )}
+        <div className="mt-1 break-words font-mono text-[11px] text-slate-500">
           {m.prefixes.length ? `${routesLabel}: ${m.prefixes.join("  ")}` : noRoutesLabel}
         </div>
       </div>
@@ -163,11 +197,16 @@ function ModuleRow({
           role="switch"
           aria-checked={m.enabled}
           aria-label={title}
+          aria-describedby={busyId}
+          // Mientras hay un cambio en curso NO se usa `disabled`: el navegador soltaría el
+          // foco del interruptor y con teclado no se podría volver a accionar.
           disabled={disabled}
-          onClick={onToggle}
+          aria-disabled={pending || undefined}
+          aria-busy={pending || undefined}
+          onClick={pending ? undefined : onToggle}
           className={`relative h-6 w-11 shrink-0 rounded-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 disabled:cursor-not-allowed disabled:opacity-50 ${
-            m.enabled ? "bg-indigo-500" : "bg-slate-700"
-          }`}
+            pending ? "cursor-progress opacity-70" : ""
+          } ${m.enabled ? "bg-indigo-500" : "bg-slate-700"}`}
         >
           <span
             className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${

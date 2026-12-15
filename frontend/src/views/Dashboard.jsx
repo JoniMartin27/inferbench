@@ -29,7 +29,7 @@ import {
 
 export default function Dashboard({ onNavigate }) {
   const t = useT();
-  const { isEnabled } = useModules();
+  const { isEnabled, ready } = useModules();
   const toast = useToast();
   const [hw, setHw] = useState(null);
   const [engines, setEngines] = useState([]);
@@ -38,6 +38,8 @@ export default function Dashboard({ onNavigate }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    // Hasta saber qué módulos hay encendidos no se pide nada: evita un 503 del historial.
+    if (!ready) return undefined;
     let cancelled = false;
     Promise.all([
       api.hardware().catch(() => null),
@@ -63,7 +65,7 @@ export default function Dashboard({ onNavigate }) {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [ready]);
 
   const runningCount = engines.filter((e) => e.status?.state === "running").length;
   const operational = engines.filter(

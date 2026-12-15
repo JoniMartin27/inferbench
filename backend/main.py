@@ -87,7 +87,8 @@ def _disabled_module_for(request: Request) -> str | None:
 # no permitido se rechaza sin llegar a consultar el estado de los módulos.
 @app.middleware("http")
 async def _block_disabled_modules(request: Request, call_next):
-    # El preflight de CORS no lleva la cabecera de cliente ni ejecuta nada: que pase.
+    # Un OPTIONS no ejecuta nada del módulo: que pase. (El preflight de CORS ni siquiera
+    # llega aquí: lo contesta CORSMiddleware, que queda por fuera.)
     if request.method != "OPTIONS":
         disabled = _disabled_module_for(request)
         if disabled is not None:

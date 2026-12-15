@@ -15,7 +15,12 @@ export const modules = {
     empty: "No optional modules.",
     routes: "Routes",
     noRoutes: "No routes of its own",
-    blocked: "{name} is turned off. Turn it on here to open that view.",
+    blocked: "The {name} module is turned off. Turn it on here to open that view.",
+    offline: {
+      title: "The backend is not answering",
+      body: "The module list could not be loaded. Check that the backend is running.",
+      retry: "Retry",
+    },
     badge: {
       alwaysOn: "always on",
       requires: "needs {names}",
@@ -26,6 +31,8 @@ export const modules = {
       disabled: "{name} turned off",
       alsoChanged: "Also changed: {names}",
       error: "Could not change the module",
+      busy: "The {name} module is in use and cannot be turned off.",
+      offline: "Could not reach the backend (localhost:7777). Is it running?",
     },
     names: {
       system: "System",
@@ -73,17 +80,24 @@ export const modules = {
     empty: "No hay módulos opcionales.",
     routes: "Rutas",
     noRoutes: "Sin rutas propias",
-    blocked: "{name} está apagado. Enciéndelo aquí para abrir esa vista.",
+    blocked: "El módulo {name} está apagado. Enciéndelo aquí para abrir esa vista.",
+    offline: {
+      title: "El backend no responde",
+      body: "No se ha podido cargar la lista de módulos. Comprueba que el backend está arrancado.",
+      retry: "Reintentar",
+    },
     badge: {
       alwaysOn: "siempre encendido",
       requires: "necesita {names}",
       busy: "en uso",
     },
     toast: {
-      enabled: "{name} encendido",
-      disabled: "{name} apagado",
+      enabled: "Módulo {name} encendido",
+      disabled: "Módulo {name} apagado",
       alsoChanged: "También ha cambiado: {names}",
       error: "No se pudo cambiar el módulo",
+      busy: "El módulo {name} está en uso y no se puede apagar.",
+      offline: "No se pudo conectar con el backend (localhost:7777). ¿Está arrancado?",
     },
     names: {
       system: "Sistema",

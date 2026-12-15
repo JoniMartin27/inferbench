@@ -17,7 +17,8 @@ const ModulesContext = createContext({
 });
 
 // Lleva al backend los «modos» que la app guardaba en localStorage antes del panel. Solo
-// borra la clave si todo se aplicó: si un módulo está ocupado, se reintenta otro día.
+// borra la clave si todo se aplicó: si un módulo está ocupado, se reintenta en el próximo
+// arranque de la app (no en cada refresco: pisaría lo que el usuario cambie entretanto).
 async function migrateLegacyModes() {
   let raw = null;
   try {
@@ -44,8 +45,12 @@ export function ModulesProvider({ children }) {
   // sabe si la vista guardada pertenece a un módulo apagado.
   const [ready, setReady] = useState(false);
   const migrated = useRef(false);
+  // Generación del estado: sube con cada cambio. Un listado pedido antes de un cambio
+  // llega rancio y se descarta, o el interruptor rebotaría hasta el siguiente refresco.
+  const gen = useRef(0);
 
   const refresh = useCallback(async () => {
+    const mine = gen.current;
     try {
       let list = await api.listModules();
       if (!migrated.current) {
@@ -53,10 +58,10 @@ export function ModulesProvider({ children }) {
         try {
           list = (await migrateLegacyModes()) ?? list;
         } catch {
-          migrated.current = false; // backend ocupado o caído a mitad: se reintenta
+          list = await api.listModules(); // pudo aplicarse a medias: se relee
         }
       }
-      setModules(list);
+      if (mine === gen.current) setModules(list);
     } catch {
       /* backend caído: se conserva lo último conocido */
     } finally {
@@ -71,9 +76,14 @@ export function ModulesProvider({ children }) {
   }, [refresh]);
 
   const setModule = useCallback(async (id, enabled) => {
-    const res = await api.setModule(id, enabled);
-    setModules(res.modules);
-    return res;
+    gen.current += 1;
+    try {
+      const res = await api.setModule(id, enabled);
+      setModules(res.modules);
+      return res;
+    } finally {
+      gen.current += 1;
+    }
   }, []);
 
   const value = useMemo(() => {

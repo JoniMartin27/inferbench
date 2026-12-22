@@ -36,6 +36,12 @@ export function Dialog({ open, onOpenChange, title, description, size = "md", fo
       <RxDialog.Portal>
         <RxDialog.Overlay className={OVERLAY} />
         <RxDialog.Content
+          onOpenAutoFocus={(event) => {
+            // Con el foco en «Cerrar» se abriría su tooltip, y el primer Escape solo lo quitaría.
+            // Un campo con autoFocus tiene preferencia: con él, Radix no llega a avisar aquí.
+            event.preventDefault();
+            event.currentTarget.focus();
+          }}
           onCloseAutoFocus={returnFocus}
           {...(description ? {} : { "aria-describedby": undefined })}
           className={cx(PANEL, { sm: "max-w-md", md: "max-w-xl", lg: "max-w-3xl" }[size])}

@@ -9,6 +9,18 @@ const LOADING = ["downloading", "starting"];
 
 export const isServeLoading = (status) => LOADING.includes(status?.phase);
 
+// El backend no recuerda que se haya usado un modelo: se apunta al verlo cargado.
+export const USED_KEY = "inferbench:used";
+async function fetchStatus() {
+  const status = await api.serveStatus();
+  try {
+    if (status.served) localStorage.setItem(USED_KEY, "1");
+  } catch {
+    /* sin localStorage, el paso «Úsalo» de Inicio sigue pendiente */
+  }
+  return status;
+}
+
 // status: { served, model_id, engine, quant, context, modality, endpoint, phase, progress,
 //           message, image_defaults } — phase: idle | downloading | starting | ready | error
 export function useServe() {
@@ -16,7 +28,7 @@ export function useServe() {
   const { isEnabled } = useModules();
   const { data: status, isPending, error } = useQuery({
     queryKey: KEY,
-    queryFn: api.serveStatus,
+    queryFn: fetchStatus,
     enabled: isEnabled("serve"),
     // Listo también se sigue mirando: el motor puede caerse o pararlo otra app por MCP.
     refetchInterval: (query) => (isServeLoading(query.state.data) ? 1500 : 6000),

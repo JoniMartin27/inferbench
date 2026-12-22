@@ -30,7 +30,7 @@ function Item({ icon: Icon = Loader2, title, detail, progress, to, seeLabel, act
   };
   return (
     <li className="flex flex-wrap items-center gap-x-6 gap-y-2 py-2.5">
-      <div className="flex min-w-0 flex-1 items-center gap-3">
+      <div className="flex min-w-0 grow basis-full items-center gap-3 sm:basis-0">
         <Icon size={18} className={Icon === Loader2 ? "shrink-0 animate-spin text-accent-text" : "shrink-0 text-ok"} aria-hidden />
         <p className="min-w-0">
           <span className="font-semibold">{title}</span>

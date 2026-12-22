@@ -884,7 +884,7 @@ class BenchmarkRunner:
         model = get_model(self.req.model)
         if model is None:
             # GGUF local descubierto por el usuario: su `model` es un id sintético
-            # ("<arch>-local") que NO está en el catálogo. No es un error: derivamos un
+            # (derivado del nombre del fichero) que NO está en el catálogo. No es un error: derivamos un
             # Model sintético de la metadata del propio GGUF para que el optimizer/plan
             # puedan calcular ctx/ngl. Sin local_path sí es un fallo real.
             if self.req.local_path:

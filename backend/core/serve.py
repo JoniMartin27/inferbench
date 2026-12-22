@@ -141,9 +141,11 @@ class ServeManager:
             ):
                 return c
         raise ServeError(
-            f"No configuration of {model.id} fits on this hardware."
-            if not candidatas
-            else f"None of the quantizations of {model.id} that fit here is published in its repo.",
+            (
+                f"No configuration of {model.id} fits on this hardware."
+                if not candidatas
+                else f"None of the quantizations of {model.id} that fit here is published in its repo."
+            ),
             status_code=400,
         )
 

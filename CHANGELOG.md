@@ -48,8 +48,16 @@ Todos los cambios notables de InferBench. El formato sigue
 - Los contenedores de TGI y Ollama guardan los modelos entre arranques.
 - **MCP por HTTP** respondía `500` a todo con la versión 2 del SDK, que es la que lleva la app.
   Además, sus herramientas ya no buscan el backend en el 7777 si está en otro puerto.
+- **La interfaz se reengancha** a lo que esté en marcha (benchmark, barrido, medida de calidad o
+  instalación) al cambiar de vista, recargar o perder la conexión.
+- El progreso de instalar un motor no se veía nunca, y un fallo de instalación pasaba por éxito.
+- «Comparar» distingue ejecuciones del mismo modelo con otra configuración y deja hueco, no un
+  cero, donde no hay dato.
+- La app espera al backend al abrirse, lo relanza si muere, avisa si otro programa ocupa el
+  puerto 7777 y pregunta antes de cerrarse con trabajo a medias.
 
 ### Seguridad
+- La ventana de la app lleva política de contenido (CSP) y no puede navegar a otras páginas.
 - La API rechaza peticiones de páginas web ajenas: CORS les impedía leer la respuesta, no enviar
   la orden.
 

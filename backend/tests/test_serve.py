@@ -88,9 +88,7 @@ def test_status_serializes_full_contract():
 def test_load_rejects_unknown_model():
     r = client.post("/api/serve/load", json={"model_id": "no-existe-xyz"})
     assert r.status_code == 404
-    assert (
-        "no-existe-xyz" in r.json()["detail"].lower() or "unknown" in r.json()["detail"].lower()
-    )
+    assert "no-existe-xyz" in r.json()["detail"].lower() or "unknown" in r.json()["detail"].lower()
 
 
 def test_load_rejects_unsupported_engine():

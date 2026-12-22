@@ -329,6 +329,11 @@ def test_solo_una_medida_de_calidad_a_la_vez(monkeypatch):
 
 def test_un_benchmark_no_mide_mientras_se_mide_la_calidad():
     r = BenchmarkRunner(BenchmarkRequest(engine="llamacpp", model="llama-3.2-1b"))
+
+    async def no_debe_correr():
+        raise AssertionError("ha empezado a medir")
+
+    r._run = no_debe_correr  # si el bloqueo falla, que no arranque un motor de verdad
     with native_runtime.in_use("llamacpp", "A quantization measurement is running."):
         asyncio.run(r.run())
     assert r.outcome == "error" and "quantization" in r.error

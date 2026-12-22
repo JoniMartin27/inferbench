@@ -33,6 +33,12 @@ const APP_URL = isDev
   ? "http://localhost:5173"
   : pathToFileURL(path.join(__dirname, "..", "dist", "index.html")).href;
 
+const SIDECAR_PATH = path.join(
+  process.resourcesPath,
+  "sidecar",
+  process.platform === "win32" ? "inferbench-backend.exe" : "inferbench-backend"
+);
+
 let backendProcess = null;
 let backendLogStream = null;
 
@@ -124,9 +130,7 @@ async function startBackendSidecar() {
   }
   _avisadoPuerto = false;
 
-  const exeName =
-    process.platform === "win32" ? "inferbench-backend.exe" : "inferbench-backend";
-  const exePath = path.join(process.resourcesPath, "sidecar", exeName);
+  const exePath = SIDECAR_PATH;
 
   // En una app empaquetada de Windows NO hay consola: heredar stdio manda la salida del
   // backend a ninguna parte y deja un arranque fallido sin rastro. La volcamos a un fichero.
@@ -306,7 +310,9 @@ function createWindow() {
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
-      preload: path.join(__dirname, "preload.js"),
+      preload: path.join(__dirname, "preload.cjs"),
+      // En desarrollo no hay programa instalado al que apuntar.
+      additionalArguments: isDev ? [] : [`--inferbench-backend=${SIDECAR_PATH}`],
       contextIsolation: true,
       nodeIntegration: false,
     },

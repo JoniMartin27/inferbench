@@ -1,17 +1,17 @@
 # Módulos
 
 InferBench está hecho de módulos. Cada uno es una función completa de la app (benchmark,
-historial, servir un modelo, MCP…) con sus rutas, sus dependencias y su interruptor en el
-panel **Módulos**.
+historial, servir un modelo, MCP…) con sus rutas, sus dependencias y su interruptor en
+**Ajustes → Funciones**.
 
-Apagar un módulo no es esconder una pestaña: **el backend deja de atender sus rutas** y
+Apagar un módulo no es esconder una página: **el backend deja de atender sus rutas** y
 responde `503`. Los datos no se tocan; al encenderlo otra vez todo sigue donde estaba.
 
 ## Qué módulos hay
 
 | Id | Qué hace | Rutas | Necesita | Se puede apagar |
 |---|---|---|---|---|
-| `system` | Salud, hardware y el propio panel | `/api/health`, `/api/hardware`, `/api/modules`, `/api/system` | — | No (base) |
+| `system` | Salud, hardware y los propios módulos | `/api/health`, `/api/hardware`, `/api/modules`, `/api/system` | — | No (base) |
 | `catalog` | Catálogo, GGUF locales, compatibilidad, recomendaciones | `/api/models`, `/api/optimize` | — | No (base) |
 | `engines` | Instalar, arrancar y parar motores | `/api/engines` | — | No (base) |
 | `benchmark` | Baterías de benchmark y barridos de cuantización | `/api/benchmark` | — | Sí |
@@ -22,7 +22,7 @@ responde `503`. Los datos no se tocan; al encenderlo otra vez todo sigue donde e
 | `cloud_keys` | Claves de proveedores cloud en el keyring | `/api/keys` | — | Sí |
 | `lookspan` | Exportar cada ejecución como traza | (ninguna) | `benchmark` | Sí |
 
-Los tres módulos **base** son los que usan todos los demás. Aparecen en el panel, bloqueados,
+Los tres módulos **base** son los que usan todos los demás. Aparecen en Ajustes → Funciones, bloqueados,
 para que se vea de qué depende el resto.
 
 ## Cómo se comporta
@@ -32,7 +32,7 @@ para que se vea de qué depende el resto.
 - **Las dependencias se arrastran.** Apagar `serve` apaga también `mcp`. Encender `mcp`
   enciende `serve`. Encender `serve` no enciende `mcp`: eso lo decides tú.
 - **Un módulo en uso no se apaga.** Con un benchmark o un barrido en curso, una medida de
-  calidad a medias o un modelo servido, el panel lo rechaza (`409`) y dice por qué. Cortar
+  calidad a medias o un modelo servido, el cambio se rechaza (`409`) y dice por qué. Cortar
   las rutas con un modelo cargado dejaría la VRAM ocupada sin un botón para soltarla.
 - **MCP se corta entero.** Las tools de MCP son peticiones normales a rutas de otros
   módulos, y por stdio ni siquiera pasan por `/mcp`. El servidor MCP marca sus llamadas con
@@ -53,7 +53,7 @@ Una ruta de un módulo apagado responde:
 
 ```json
 {
-  "detail": "Module 'history' is disabled. Enable it in the Modules panel.",
+  "detail": "Module 'history' is disabled. Enable it in Settings > Features.",
   "code": "module_disabled",
   "module": "history"
 }
@@ -66,9 +66,9 @@ backend/modules/registry.py   la tabla: id, routers, prefijos, dependencias, «�
 backend/modules/state.py      qué está encendido (tabla module_state) y las reglas de arrastre
 backend/api/modules.py        /api/modules
 backend/main.py               monta los routers desde el registro + la guarda por petición
-frontend/src/lib/modules.js   qué vista depende de qué módulo (lógica pura, con tests)
-frontend/src/modules.jsx      estado compartido en la UI (contexto de React)
-frontend/src/views/ModulesView.jsx   el panel
+frontend/src/lib/modules.js     qué ruta depende de qué módulo (lógica pura, con tests)
+frontend/src/state/modules.jsx  estado compartido en la interfaz (contexto de React)
+frontend/src/pages/settings/    Ajustes → Funciones
 ```
 
 Tres decisiones que no son obvias:
@@ -91,9 +91,10 @@ Tres decisiones que no son obvias:
    - `busy` devuelve un texto en inglés si apagarlo ahora dejaría trabajo a medias.
    - Si no tiene rutas (como `lookspan`), consulta `module_state.is_enabled("<id>")` en el
      punto donde hace su trabajo.
-3. En el frontend, añade su nombre y descripción a `frontend/src/i18n/views/modules.js`
-   (inglés y español). Si tiene vista propia, añádela a `NAV_GROUPS` en `App.jsx` y a
-   `VIEW_MODULE` en `frontend/src/lib/modules.js`.
+3. En el frontend, añade su nombre y descripción a `domain.module` en
+   `frontend/src/i18n/strings/domain.js` (español e inglés). Si tiene página propia, añade la
+   ruta en `App.jsx`, el enlace en `layout/Sidebar.jsx` y la dependencia en `ROUTE_MODULE`
+   (`frontend/src/lib/modules.js`).
 4. Pasa los tests. `backend/tests/test_modules.py` falla si el router no tiene dueño, si una
    ruta queda sin módulo o si una dependencia no existe; `frontend/src/lib/modules.test.js`
    falla si falta la traducción.

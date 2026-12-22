@@ -1,4 +1,5 @@
-// Lógica pura sobre ejecuciones del historial: estados, medias y series de «Comparar».
+// Lógica pura sobre pruebas guardadas: medias, resumen y series para comparar.
+import { sweepIdOf } from "./benchmarkConfig.js";
 import { kvLabel } from "./exportResults.js";
 
 export function safeParse(s) {
@@ -9,31 +10,35 @@ export function safeParse(s) {
   }
 }
 
-const STATUS_TONE = {
-  running: "amber",
-  done: "emerald",
-  error: "rose",
-  cancelled: "slate",
-  interrupted: "purple",
-};
-export const RUN_STATUSES = Object.keys(STATUS_TONE);
-
-export function statusTone(status) {
-  return STATUS_TONE[status] || "slate";
-}
-
-export function statusLabel(status, t) {
-  return t(`runStatus.${STATUS_TONE[status] ? status : "unknown"}`);
+// Fila de /api/history con sus JSON ya abiertos.
+export function parseRun(run) {
+  const opts = safeParse(run.opts_json);
+  return {
+    id: run.id,
+    ts: run.ts,
+    engine: run.engine,
+    status: run.status,
+    error: run.error || "",
+    notes: String(run.notes || opts.notes || "").replace(/^\[sweep [^\]]*\]\s*/, ""),
+    sweepId: sweepIdOf(run.notes || opts.notes),
+    model: opts.model || run.engine,
+    quant: opts.quant || "",
+    opts,
+    hardware: safeParse(run.hw_json),
+  };
 }
 
 export function goodResults(results) {
   return (results || []).filter((r) => !r.error);
 }
 
+// Estas medidas valen 0 cuando no se pudieron tomar.
+const ZERO_IS_MISSING = new Set(["tps", "ttft_ms", "prefill_tps"]);
+
 function values(results, key) {
   return goodResults(results)
     .map((r) => r[key])
-    .filter((v) => typeof v === "number");
+    .filter((v) => typeof v === "number" && (v > 0 || !ZERO_IS_MISSING.has(key)));
 }
 
 // null si no hay ningún resultado bueno: un 0 parecería una medida.
@@ -47,12 +52,8 @@ export function peak(results, key) {
   return v.length ? Math.max(...v) : null;
 }
 
-export function fmt(value, decimals = 1, suffix = "") {
-  return value == null ? "—" : `${value.toFixed(decimals)}${suffix}`;
-}
-
-// Una serie por run. La clave es el id: dos runs del mismo modelo y cuantización (con otra
-// KV-cache, o repetidas) compartían etiqueta y una tapaba a la otra en la gráfica.
+// Una serie por prueba. La clave es el id: dos pruebas del mismo modelo y versión compartían
+// etiqueta y una tapaba a la otra en la gráfica.
 export function compareSeries(data) {
   return data.map(({ run }) => {
     const o = safeParse(run.opts_json);
@@ -72,4 +73,17 @@ export function compareRows(data, prompts, metric) {
     }
     return row;
   });
+}
+
+// Preguntas en las que las pruebas se midieron con enunciados distintos: sus notas no son
+// comparables entre sí.
+export function promptsWithMixedVersions(data) {
+  const seen = new Map();
+  for (const { results } of data) {
+    for (const r of results) {
+      if (!seen.has(r.prompt_id)) seen.set(r.prompt_id, new Set());
+      seen.get(r.prompt_id).add(r.prompt_version ?? null);
+    }
+  }
+  return [...seen].filter(([, versions]) => versions.size > 1).map(([id]) => id);
 }

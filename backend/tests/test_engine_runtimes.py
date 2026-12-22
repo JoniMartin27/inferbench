@@ -93,7 +93,7 @@ def test_las_descripciones_de_motor_no_estan_en_castellano():
         assert pista is None, (
             f"la descripción de '{engine.meta.id}' parece castellano ({pista!r}): "
             f"{engine.meta.description!r}. El castellano vive en "
-            f"frontend/src/i18n/views/engines.js → engines.description.{engine.meta.id}"
+            f"frontend/src/i18n/strings/domain.js"
         )
 
 

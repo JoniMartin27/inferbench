@@ -14,7 +14,7 @@ from typing import Literal
 
 import psutil
 from loguru import logger
-from pydantic import BaseModel
+from pydantic import BaseModel, computed_field
 
 GpuVendor = Literal["nvidia", "amd", "apple", "intel", "unknown"]
 
@@ -51,6 +51,20 @@ class HardwareInfo(BaseModel):
     def unified_memory(self) -> bool:
         """La VRAM sale de la misma RAM (Apple Silicon): no se pueden sumar."""
         return bool(self.gpus) and self.gpus[0].vendor == "apple"
+
+    @computed_field
+    @property
+    def usable_vram_gb(self) -> float:
+        """VRAM que puede ocupar un modelo: la de la tarjeta menos lo que se queda la pantalla.
+
+        Con la total, un modelo de 7,6 GB salía «ok» en una gráfica de 8 GB y luego arrancaba
+        con capas fuera de ella. Es una estimación estable para dar veredictos; un arranque se
+        planifica con la VRAM libre medida (`native_vram_budget_gb`).
+        """
+        if self.primary_vram_gb <= 0 or self.unified_memory:
+            return self.primary_vram_gb
+        reserva = gpu_display_reserve_gb(self.primary_vram_gb)
+        return round(max(0.0, self.primary_vram_gb - reserva), 2)
 
 
 def _cpu_freq_mhz() -> float | None:

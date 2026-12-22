@@ -209,9 +209,14 @@ class HardwareSnapshot(BaseModel):
     unified: bool = False
 
     @classmethod
-    def from_hardware(cls, hw: HardwareInfo) -> HardwareSnapshot:
-        """Forma recomendada de crearlo: conserva si la memoria es unificada."""
-        return cls(vram_gb=hw.primary_vram_gb, ram_gb=hw.ram_gb, unified=hw.unified_memory)
+    def from_hardware(cls, hw: HardwareInfo, *, reserve_display: bool = True) -> HardwareSnapshot:
+        """Forma recomendada de crearlo: conserva si la memoria es unificada.
+
+        Cuenta con `usable_vram_gb`. `reserve_display=False` (la tarjeta entera) es solo para
+        planificar un arranque, que ya se acota a la VRAM libre medida.
+        """
+        vram = hw.usable_vram_gb if reserve_display else hw.primary_vram_gb
+        return cls(vram_gb=vram, ram_gb=hw.ram_gb, unified=hw.unified_memory)
 
     def capacity_gb(self, ram_fraction: float) -> float:
         """VRAM + la fracción de RAM utilizable, sin contar dos veces la memoria unificada."""

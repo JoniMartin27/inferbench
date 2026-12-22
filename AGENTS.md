@@ -67,7 +67,9 @@ el lifespan llama a `reconcile_orphan_runs()`, y ese `UPDATE` llegó a correr co
 ### Frontend (`frontend/`)
 - JSX, no TypeScript (decisión deliberada del MVP — no migres sin hablarlo).
 - Componentes funcionales con hooks, Tailwind para estilos (no CSS modules).
-- Cliente HTTP centralizado en `src/api.js`, incluye helper de suscripción SSE — úsalo, no hagas `fetch` directo desde vistas.
+- **Lee `docs/FRONTEND.md` antes de tocar la interfaz**: mapa de páginas, capas, patrones, accesibilidad y vocabulario. Una función nueva se coloca por lo que la persona quiere hacer, no por la tecnología.
+- `fetch` solo en `src/api/client.js` y SSE solo en `src/api/streams.js`. Las páginas leen con los hooks de `src/state/`.
+- Todo texto va en `src/i18n/strings/` en español e inglés; todo color, por token. Hay tests que lo exigen.
 - No hay ESLint/Prettier configurados en este momento; mantente consistente con el estilo existente.
 
 ## Arquitectura (resumen)
@@ -83,7 +85,7 @@ Electron (React + Vite + Tailwind)
                           ├─ core/compat.py          ¿cabe X en mi hardware?
                           ├─ core/optimizer.py       config óptima por hw+modelo+motor
                           ├─ core/benchmark.py       runner + SSE events
-                          ├─ modules/                registro de módulos + estado (panel «Módulos»)
+                          ├─ modules/                registro de módulos + estado (Ajustes → Funciones)
                           ├─ core/bench/             prompts, scorers, sandbox de código y espera del motor
                           └─ engines/                Engine ABC + impls (llamacpp ✅, resto stub)
                               │
@@ -92,7 +94,7 @@ Electron (React + Vite + Tailwind)
                                      └─→ GGUF cache en %APPDATA%\InferBench\models\
 ```
 
-El flujo estrella es **auto-bootstrap**: 1 click en la UI dispara descarga de binario + descarga de GGUF + arranque del motor + benchmark + persistencia. Cada paso emite eventos SSE; el frontend los pinta en `RunningPanel`.
+El flujo estrella es **auto-bootstrap**: 1 click en la UI dispara descarga de binario + descarga de GGUF + arranque del motor + benchmark + persistencia. Cada paso emite eventos SSE; el frontend los convierte en progreso en `state/benchmark.jsx`.
 
 ### Cachés (no se redescargan; respeta sus rutas)
 - Binarios: `%APPDATA%\InferBench\binaries\<engine>\`
@@ -145,6 +147,7 @@ Ver `README.md` para la tabla completa. Los SSE viven en `/api/engines/{id}/inst
 - **Cuenta de parámetros** de GGUFs locales se lee de la metadata (`core/gguf_reader.py::estimate_param_count`), no del tamaño de archivo.
 - **KV-cache exacta** (`core/compat.py::kv_per_token_mb_f16`): `2·n_layer·n_head_kv·head_dim·2B`, captura GQA/MQA. El catálogo trae `n_head_kv`/`head_dim` (poblados por `scripts/enrich_arch.py` leyendo el header GGUF vía Range). Si faltan dims, cae a la heurística `0.5·(params/7)^0.7`. NO reintroduzcas la heurística en `optimizer.py`: usa `compat.kv_per_token_mb_f16`.
 - **Plan de arranque por run** (`optimizer.plan_launch`, que usan el benchmark Y Serve; por debajo, `plan_llamacpp_run` o `ngl_for_context`): se llama con el motor anterior ya parado, porque planifica contra la VRAM libre. El ctx y `ngl` se calculan para el quant REAL que se ejecuta y la KV efectiva (kvCacheK/V + `nkvo`=KV en RAM), NO para el quant que el optimizer elegiría. NO uses `optimal.context_len`/`optimal.flags['ngl']` directamente en el arranque (causaba OOM al correr un quant ≠ óptimo). La KV cuantizada (`-ctk/-ctv` ≠ f16) **fuerza `-fa on`** (llama.cpp lo exige). Los flags del arranque se construyen una sola vez (base optimizer + overrides de engine_opts, sin duplicar).
+- **Veredictos contra `usable_vram_gb`, arranques contra la VRAM libre**: `HardwareSnapshot.from_hardware` descuenta la reserva de pantalla; solo `plan_launch` pide la tarjeta entera (`reserve_display=False`), porque ya la acota con lo medido. NO des un veredicto con `primary_vram_gb`: prometía «ok» a modelos que arrancaban con capas fuera de la GPU.
 - **`detect_hardware()` cacheado** (`lru_cache`) — no lo "des-cachees"; el listado de compat depende de que sea instantáneo.
 - **Rigor estadístico del benchmark (load-bearing)** en `core/benchmark.py::_run_one`: por cada prompt se descarta **1 pasada de warmup** (solo motores locales; en APIs cloud costaría tokens) y se MIDEN `MEASURE_ITERS` pasadas (3 por defecto, env `INFERBENCH_BENCH_ITERS`). Las métricas son la **mediana** de esas muestras + su **desviación** (`tps_std`/`ttft_std`/`n_samples`). El decode/prefill tok/s sale de los **timings internos del motor** (`_stream_openai_chat` emite el evento `timings` con `predicted_per_second`/`prompt_per_second`); fallback a medición de cliente solo si el motor no los expone. NO vuelvas a una sola muestra ni a cronometrar el decode desde el cliente cuando haya timings del motor. La calidad se evalúa UNA vez (sobre la 1ª muestra) para no triplicar el coste del code-exec. Las columnas nuevas se migran en `db.py::_migrate` (aditivo, idempotente).
 - **Evaluación de calidad** en 3 modos (`core/benchmark.py`): scorer offline basado en referencia (default, sin GPU/API), LLM-judge `self` y `api`. El default DEBE seguir funcionando en cualquier ordenador.

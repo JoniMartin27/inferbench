@@ -217,6 +217,12 @@ def get_optimal_config(
                 # Preferimos status='ok' o 'moe' sobre 'partial' sobre 'cpu' sobre 'disk'
                 if best is None or _STATUS_RANK.get(status, 9) < _STATUS_RANK.get(best.status, 9):
                     best = cfg
+                elif status == best.status == "partial" and quant == QUALITY_FLOOR.get(engine_id):
+                    # Repartido con la RAM manda cuánto queda en la gráfica: la versión más ligera
+                    # sin bajar de la calidad recomendada, no la de más calidad (un 12B a Q8_0
+                    # dejaría 7 de sus 40 capas en una tarjeta de 8 GB).
+                    if best.quant != quant:
+                        best = cfg
                 if status in {"ok", "moe"}:
                     return best
 
@@ -259,10 +265,12 @@ def quant_candidates(
         if not cfg.feasible or cfg.quant is None:
             continue
         # Mismo criterio que `get_optimal_config`: todo en GPU (ok/moe) empata, luego la
-        # KV menos comprimida y luego la cuantización de más calidad.
+        # KV menos comprimida y luego la cuantización de más calidad (repartido con la RAM,
+        # la más ligera de las que no bajan del piso).
         rango = 0 if cfg.status in {"ok", "moe"} else _STATUS_RANK.get(cfg.status, 9)
         kv = kv_pref.index(cfg.kv_cache) if cfg.kv_cache in kv_pref else len(kv_pref)
-        filas.append(((quant not in sobre_piso, rango, kv, i), cfg))
+        ligera_primero = cfg.status == "partial" and piso and quant in sobre_piso
+        filas.append(((quant not in sobre_piso, rango, kv, -i if ligera_primero else i), cfg))
     return [cfg for _, cfg in sorted(filas, key=lambda f: f[0])]
 
 
@@ -665,7 +673,7 @@ def plan_launch(
     `ctx`: contexto fijado por el usuario. Manda sobre el calculado, y las capas se
     recalculan para él. `extra_gb`: lo que ocupa además del modelo (el proyector de visión).
     """
-    snap = compat.HardwareSnapshot.from_hardware(hw)
+    snap = compat.HardwareSnapshot.from_hardware(hw, reserve_display=False)
     libre: float | None = native_vram_budget_gb()
     if not libre:
         # 0 quiere decir dos cosas: «no se puede medir» o «no queda nada». En la segunda no

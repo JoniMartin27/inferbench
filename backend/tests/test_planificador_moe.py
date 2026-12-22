@@ -206,6 +206,13 @@ def test_la_primera_candidata_es_la_recomendada(model_id, vram):
     assert candidatas[0] == recomendada
 
 
+def test_repartido_con_la_ram_se_propone_la_version_ligera():
+    # Las cuatro versiones de Q8_0 a Q4_K_M salen «partial»: con más peso, menos capas en GPU.
+    piso = optimizer.QUALITY_FLOOR["llamacpp"]
+    cfg = optimizer.get_optimal_config("llamacpp", "mistral-nemo-12b", _hw(8.0), quant_floor=piso)
+    assert (cfg.status, cfg.quant) == ("partial", "Q4_K_M")
+
+
 def test_las_candidatas_bajo_el_piso_van_al_final():
     candidatas = [
         c.quant for c in optimizer.quant_candidates("llamacpp", "llama-3.3-70b", _hw(8.0, 64.0))
@@ -254,6 +261,24 @@ def test_la_memoria_unificada_no_se_suma_dos_veces():
     assert compat.HardwareSnapshot.from_hardware(_hw(22.4, 32.0, "apple")).capacity_gb(
         0.8
     ) == pytest.approx(25.6)
+
+
+def test_los_veredictos_descuentan_lo_que_se_queda_la_pantalla(monkeypatch):
+    monkeypatch.delenv("INFERBENCH_GPU_RESERVE_GB", raising=False)
+    hw = _hw(8.0)
+    snap = compat.HardwareSnapshot.from_hardware(hw)
+    assert hw.usable_vram_gb == snap.vram_gb == 6.0
+    # Un 12B pide unos 7,6 GB: en una tarjeta de 8 GB arranca con capas fuera de ella.
+    opts = compat.EngineOpts(quant="Q4_K_M", kv_cache="q8_0", context_len=4096)
+    nemo = get_model("mistral-nemo-12b")
+    assert compat.check_compat(nemo, snap, opts, engine_id="llamacpp", is_api=False) == "partial"
+    # El arranque se planifica con la tarjeta entera, acotada a la VRAM libre medida.
+    assert compat.HardwareSnapshot.from_hardware(hw, reserve_display=False).vram_gb == 8.0
+    # Sin gráfica, o con memoria unificada, no hay nada que descontar.
+    assert _hw(0.0).usable_vram_gb == 0.0
+    assert _hw(22.4, 32.0, "apple").usable_vram_gb == 22.4
+    monkeypatch.setenv("INFERBENCH_GPU_RESERVE_GB", "0")
+    assert hw.usable_vram_gb == 8.0
 
 
 class _FakeNvml(types.ModuleType):

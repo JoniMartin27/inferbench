@@ -1,0 +1,32 @@
+/*
+  Colores de las series de una gráfica. Identifican una prueba; no significan «bien» ni «mal»
+  (para eso están --ok, --warn y --bad). El ORDEN importa: es el que separa los colores vecinos
+  para quien no distingue rojo y verde. Validados sobre --surface en los dos temas (OKLab ×100):
+    claro  #ffffff: daltonismo 11,8 (mín. 8) · visión normal 20,5 (mín. 15)
+    oscuro #1b1815: daltonismo 10,1 · visión normal 21,1 · contraste ≥ 3:1
+  En claro, 2, 3, 4 y 5 no llegan a 3:1 con el fondo: cada barra lleva su cifra al lado y la
+  gráfica tiene su tabla.
+*/
+:root,
+:root[data-theme="dark"] {
+  --chart-1: #338ced;
+  --chart-2: #e76624;
+  --chart-3: #00a888;
+  --chart-4: #d28e05;
+  --chart-5: #e24d8b;
+  --chart-6: #0aac23;
+}
+
+:root[data-theme="light"] {
+  --chart-1: #257de0;
+  --chart-2: #f47230;
+  --chart-3: #00b894;
+  --chart-4: #f2a600;
+  --chart-5: #ee7fac;
+  --chart-6: #008a17;
+}
+
+/* Con los colores forzados del sistema, una barra sin su color desaparecería. */
+.chart-mark {
+  forced-color-adjust: none;
+}

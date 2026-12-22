@@ -7,7 +7,7 @@ Todos los cambios notables de InferBench. El formato sigue
 ## [Unreleased]
 
 ### Añadido
-- **Panel «Módulos»** en el menú lateral y endpoints `GET /api/modules` y `PUT /api/modules/{id}`.
+- **Módulos activables** en Ajustes → Funciones y endpoints `GET /api/modules` y `PUT /api/modules/{id}`.
   Cada función de la app se enciende o se apaga, arrastrando sus dependencias. Ver
   [docs/MODULES.md](docs/MODULES.md).
 - **Test de paridad de traducciones** en el frontend: falla si una clave falta en inglés o en
@@ -15,6 +15,15 @@ Todos los cambios notables de InferBench. El formato sigue
 - `core/benchmark.py` empieza a repartirse en `core/bench/` (prompts y scorers).
 
 ### Cambiado
+- **Interfaz nueva**, organizada por lo que quieres hacer: Inicio, Modelos, Medir, Resultados y
+  Usar, con Motores, Ajustes y Ayuda aparte.
+  - Cada modelo dice en palabras si va a funcionar en tu equipo, con el mismo veredicto en toda
+    la app, y cada resultado empieza por la conclusión.
+  - Lo que está en marcha (pruebas, descargas, modelo cargado) se ve y se detiene desde
+    cualquier página.
+  - Los términos técnicos se explican donde salen, y los ajustes finos están plegados.
+  - Se maneja entera con el teclado, con tema claro y oscuro, y se adapta a ventanas estrechas.
+  - La configuración MCP sale con la ruta real del programa.
 - Las rutas de un módulo apagado responden `503` con `code: "module_disabled"`.
 - El servidor MCP se corta entero con su módulo. Con `mcp` apagado, `/mcp` y las tools (HTTP y
   stdio) reciben `503`.
@@ -29,6 +38,12 @@ Todos los cambios notables de InferBench. El formato sigue
   se piden otros.
 
 ### Corregido
+- **«Va fluido» ya cuenta con lo que se queda la pantalla.** El veredicto y las recomendaciones
+  usaban la memoria total de la gráfica, y un modelo que la llenaba arrancaba con capas fuera de
+  ella. `GET /api/hardware` añade `usable_vram_gb`. La reserva se cambia con
+  `INFERBENCH_GPU_RESERVE_GB`.
+- Para un modelo que no cabe entero se recomienda la versión Q4_K_M, que deja más capas en la
+  gráfica, y no la de más calidad.
 - Serve ya no acaba en CPU cuando un benchmark ha dejado su motor encendido, y un arranque que se
   retrasa por una descarga no para la medición que haya empezado mientras tanto.
 - Al reinstalar un motor, una carpeta que no instaló la app se conserva con otro nombre.

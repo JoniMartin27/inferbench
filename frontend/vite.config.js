@@ -11,7 +11,7 @@ export function contentSecurityPolicy(dev) {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self' data:",
-    `connect-src 'self' ${api}${dev ? " ws://localhost:5173" : ""}`,
+    `connect-src 'self' ${api}${dev ? " ws://localhost:*" : ""}`,
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'none'",
@@ -32,15 +32,22 @@ const csp = () => ({
   ],
 });
 
-export default defineConfig({
-  plugins: [react(), csp()],
-  base: "./",
-  server: {
-    port: 5173,
-    strictPort: true,
-  },
-  build: {
-    outDir: "dist",
-    emptyOutDir: true,
-  },
+// `vite --mode proxy`: la interfaz habla con un backend en otro puerto (INFERBENCH_PORT, 7790
+// por defecto) a través de Vite. Sirve para desarrollar sin pisar la app instalada, que ocupa
+// el 7777, y evita ampliar el CORS del backend.
+export default defineConfig(({ mode }) => {
+  const viaProxy = mode === "proxy";
+  const target = `http://127.0.0.1:${process.env.INFERBENCH_PORT || 7790}`;
+  return {
+    plugins: [react(), csp()],
+    base: "./",
+    define: viaProxy ? { "import.meta.env.VITE_API_BASE": JSON.stringify("") } : {},
+    server: viaProxy
+      ? { port: Number(process.env.VITE_PORT) || 5180, strictPort: true, proxy: { "/api": target } }
+      : { port: 5173, strictPort: true },
+    build: {
+      outDir: "dist",
+      emptyOutDir: true,
+    },
+  };
 });

@@ -1,22 +1,29 @@
-// Errores del backend convertidos en un mensaje accionable, en el idioma de la UI.
-// Módulo puro (sin React ni DOM) para poder probarlo con `node --test`.
+// Errores del backend convertidos en qué ha pasado y qué hacer, en el idioma de la interfaz.
+// Módulo puro para poder probarlo con `node --test`. Los textos están en strings/errors.js.
 
-// Motivos que el backend manda siempre con el mismo texto, en inglés. Se traducen por
-// patrón; lo que no esté aquí se enseña tal cual llega, que es mejor que esconderlo.
+// Motivos que el backend manda siempre con el mismo texto, en inglés. Lo que no esté aquí se
+// enseña tal cual llega, que es mejor que esconderlo.
 const KNOWN_DETAILS = [
-  [/quantization sweep is running/i, "errors.sweepRunning"],
-  [/benchmark is running/i, "errors.benchmarkRunning"],
-  [/quantization measurement is running/i, "errors.measurementRunning"],
-  [/model is being served/i, "errors.modelServed"],
-  [/llama-perplexity is not installed/i, "errors.perplexityMissing"],
-  [/^Module '([\w-]+)' is disabled/i, "errors.moduleDisabled"],
+  [/quantization sweep is running/i, "sweepRunning"],
+  [/benchmark is running/i, "benchmarkRunning"],
+  [/quantization measurement is running/i, "measurementRunning"],
+  [/the Serve tab is serving/i, "servedElsewhere"],
+  [/model is being served/i, "modelServed"],
+  [/llama-perplexity is not installed/i, "perplexityMissing"],
+  [/^Module '([\w-]+)' is disabled/i, "moduleDisabled"],
+  [/run is still in progress/i, "runInProgress"],
+  [/No configuration of .* fits on this hardware/i, "noFit"],
+  [/does not fit in the VRAM available|out of memory|not enough (free )?VRAM/i, "noVram"],
+  [/None of the quantizations .* is published/i, "notPublished"],
+  [/API key is empty/i, "keyEmpty"],
+  [/must (end|point).*\.gguf|UNC paths?/i, "ggufPath"],
 ];
 
 export function isNetworkError(err) {
   return /failed to fetch|network ?error|load failed/i.test(err?.message || String(err || ""));
 }
 
-// Código HTTP de un error de `request()`, o null si ni siquiera hubo respuesta.
+// Código HTTP de un error de la API, o null si ni siquiera hubo respuesta.
 export function httpStatus(err) {
   if (typeof err?.status === "number") return err.status;
   const m = String(err?.message || "").match(/^HTTP (\d+)/);
@@ -48,7 +55,10 @@ export function detailText(rawBody) {
 export function translateDetail(text, t) {
   for (const [re, key] of KNOWN_DETAILS) {
     const m = String(text || "").match(re);
-    if (m) return t(key, { name: m[1] });
+    if (m) {
+      const name = key === "moduleDisabled" ? t(`domain.module.name.${m[1]}`) : m[1];
+      return t(`errors.${key}`, { name });
+    }
   }
   return text;
 }

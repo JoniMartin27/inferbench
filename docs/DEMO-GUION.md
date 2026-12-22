@@ -1,5 +1,9 @@
 # Guion de la demo (`assets/inferbench-demo.gif`)
 
+> **Pendiente de rehacer**: describe la interfaz anterior. Los nombres de las páginas y los
+> selectores de `scripts/record-demo.mjs` ya no existen; el mapa actual está en
+> [FRONTEND.md](FRONTEND.md).
+
 Guion de la grabación de la app real. Se escribe **antes** de grabar: el recorder
 (`scripts/record-demo.mjs`) es la traducción literal de este documento, y la verificación
 posterior comprueba escena por escena los criterios de aceptación de aquí.

@@ -83,3 +83,9 @@ test("migración de los modos antiguos de localStorage", () => {
   assert.deepEqual(legacyModesToDisable("null"), []);
   assert.deepEqual(legacyModesToDisable('"texto"'), []);
 });
+
+test("la migración solo nombra módulos que existen", () => {
+  for (const raw of ['{"benchmark":false}', '{"serve":false}']) {
+    for (const id of legacyModesToDisable(raw)) assert.ok(MODULE_IDS.includes(id), id);
+  }
+});

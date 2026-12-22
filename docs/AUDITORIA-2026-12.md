@@ -109,18 +109,20 @@ Cómo funciona y cómo añadir un módulo: [MODULES.md](MODULES.md).
 
 ### Posibles fallos de comportamiento
 
-Salieron de leer el código durante la auditoría. **Ninguno está reproducido**: hay que
-confirmarlos con una ejecución antes de tocarlos.
+Los siete posibles fallos que salieron de leer el código se comprobaron después con un test que
+fallaba. **Los siete eran reales y están corregidos.**
 
-| # | Dónde | Qué pasaría |
-|---|---|---|
-| 1 | `BenchmarkRunner.run`, envío del evento final | Si nadie consume el stream y la cola de eventos se llena, la ejecución no termina y el motor queda bloqueado para las siguientes |
-| 2 | Reutilización del motor ya arrancado | Solo compara modelo, cuantización y proyector. Una ejecución con otro contexto u otra KV mediría con la configuración anterior |
-| 3 | GGUF locales | Dos ficheros distintos de la misma arquitectura comparten id (`<arquitectura>-local`); con la misma cuantización el segundo podría medir el primero |
-| 4 | Scorer de código en la app instalada | Lanza `sys.executable`, que en el binario empaquetado no es un intérprete de Python |
-| 5 | Sandbox de código | Varias vías para saltarse los bloqueos; es defensa en profundidad frente a código alucinado, no frente a un atacante |
-| 6 | Parada del motor nativo dentro del benchmark | Llamada síncrona de varios segundos en el bucle de eventos |
-| 7 | Estado final de una ejecución | Se guarda como `done` aunque haya terminado con error o cancelada |
+| # | Fallo | Ahora | Tests |
+|---|---|---|---|
+| 1 | La ejecución no terminaba si nadie leía el stream | El envío de eventos no bloquea | `test_fiabilidad.py` |
+| 2 | Se reutilizaba el motor con otra configuración | Se comparan también las opciones pedidas | `test_fiabilidad.py` |
+| 3 | Dos GGUF locales distintos podían confundirse | Se compara la ruta del fichero | `test_fiabilidad.py` |
+| 4 | El scorer de código no funcionaba en la app instalada | El binario se relanza con `--sandbox-exec` | `test_fiabilidad.py` |
+| 5 | Había vías para saltarse el sandbox | Un audit hook corta procesos, red y escrituras. Sigue siendo defensa en profundidad, no una frontera frente a un atacante | `test_fiabilidad.py` |
+| 6 | Parar el motor congelaba el servidor | Se para en un hilo | `test_fiabilidad.py` |
+| 7 | Todo acababa como `done` | Estados `error` y `cancelled` con su motivo | `test_fiabilidad.py` |
+
+El resto de lo corregido en esta segunda parte está en el [CHANGELOG](../CHANGELOG.md).
 
 ### Siguientes cortes de `core/benchmark.py`
 
@@ -128,17 +130,14 @@ Por orden de riesgo, de menor a mayor:
 
 1. Clientes de streaming y juez LLM → `core/bench/clients.py`, `core/bench/judge.py`. Antes,
    un test con `httpx.MockTransport`: hoy no tienen ninguno.
-2. Espera y diagnóstico del motor → `core/bench/engine_wait.py`.
-3. Sandbox de código → `core/bench/code_exec.py`, sin tocar el preámbulo y con un test que
-   ejecute cada bloqueo.
-4. Contratos de la API (`BenchmarkRequest`, validadores) → `core/bench/contracts.py`.
-5. Arranque de motores. Es el de más riesgo: no tiene tests y cambia el estado del runner.
+2. Contratos de la API (`BenchmarkRequest`, validadores) → `core/bench/contracts.py`.
+3. Arranque de motores. Es el de más riesgo: no tiene tests y cambia el estado del runner.
 
 No se recomienda partir `_run_one`, `_one_pass` ni `run`: concentran el rigor estadístico.
 
 ### Otros
 
-- `core/serve.py` duplica la espera de arranque y la construcción de flags de `llama-server`
-  en vez de compartirlas con el benchmark. Su espera no detecta un motor que muere.
+- `core/serve.py` ya comparte con el benchmark la espera de arranque y el plan de VRAM, pero
+  sigue montando por su cuenta la lista de flags de `llama-server`.
 - `PROJECT_BRIEF.md` sigue describiendo la API de la primera versión.
 - `BenchmarkView.jsx` y `ServeView.jsx` siguen siendo ficheros grandes.

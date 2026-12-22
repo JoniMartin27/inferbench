@@ -17,7 +17,7 @@ class _ApiOnlyEngine(Engine):
     """Stub para motores cloud — no se arrancan por Docker."""
 
     def build_command(self, req: StartRequest) -> list[str]:
-        raise NotImplementedError("Motor API no usa Docker")
+        raise NotImplementedError("API engines do not use Docker")
 
 
 def _api_meta(eid: str, name: str, desc: str) -> EngineMeta:

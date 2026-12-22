@@ -54,6 +54,15 @@ jobs:
         working-directory: backend
         run: uv run pyinstaller pyinstaller.spec --clean --noconfirm
 
+      # Lo que solo falla DENTRO del binario (la batería corre con Python normal).
+      - name: Test sidecar
+        working-directory: backend
+        shell: bash
+        run: |
+          exe=dist/inferbench-backend
+          [ "$RUNNER_OS" = "Windows" ] && exe="$exe.exe"
+          uv run python scripts/probar_sidecar.py "$exe"
+
       - name: Copy sidecar into Electron resources
         run: |
           mkdir -p frontend/electron/sidecar

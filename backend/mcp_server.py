@@ -43,8 +43,8 @@ def _server_version() -> str:
 
 # Mensaje claro cuando el backend no está accesible (stdio lanzado sin la app abierta).
 _BACKEND_DOWN = (
-    "InferBench no está abierto: arranca la app InferBench y reintenta "
-    "(el servidor MCP solo hace de proxy hacia el backend en :7777)."
+    "InferBench is not running: open the InferBench app and try again "
+    "(the MCP server only proxies to the backend on :7777)."
 )
 
 
@@ -74,7 +74,7 @@ async def _get(path: str, params: dict[str, Any] | None = None) -> Any:
             f"InferBench returned HTTP {e.response.status_code}: {e.response.text[:300]}"
         ) from e
     except httpx.HTTPError as e:
-        raise RuntimeError(f"Error contactando InferBench: {e}") from e
+        raise RuntimeError(f"Error contacting InferBench: {e}") from e
 
 
 async def _post(path: str, body: dict[str, Any] | None = None) -> Any:
@@ -95,7 +95,7 @@ async def _post(path: str, body: dict[str, Any] | None = None) -> Any:
     except httpx.ConnectError as e:
         raise RuntimeError(_BACKEND_DOWN) from e
     except httpx.HTTPError as e:
-        raise RuntimeError(f"Error contactando InferBench: {e}") from e
+        raise RuntimeError(f"Error contacting InferBench: {e}") from e
 
 
 def _transport_security():
@@ -219,7 +219,7 @@ def _build_server():
             if last.get("phase") in ("ready", "error", "idle"):
                 return last
             await asyncio.sleep(2.0)
-        return {**last, "message": "Timeout esperando a que el modelo quede listo (300s)."}
+        return {**last, "message": "Timed out waiting for the model to be ready (300s)."}
 
     @mcp.tool()
     async def serve_status() -> dict[str, Any]:
@@ -283,7 +283,7 @@ def _build_server():
         elapsed = data.get("elapsed_s")
         used_seed = data.get("seed")
         info = (
-            f"Imagen generada con {data.get('model_id', '?')} "
+            f"Image generated with {data.get('model_id', '?')} "
             f"({data.get('width')}x{data.get('height')}, {data.get('steps')} steps, "
             f"seed {used_seed}, {elapsed}s)."
         )

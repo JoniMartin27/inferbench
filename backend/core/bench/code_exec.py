@@ -14,6 +14,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import psutil
 from loguru import logger
 
 # Congelado con PyInstaller, `sys.executable` es el propio backend y no entiende `-I script`:
@@ -98,12 +99,16 @@ def _safe_import(name, globals=None, *a, **k):
     return _real_import(name, globals, *a, **k)
 _bi.__import__ = _safe_import
 _CWD = _os.path.realpath(_os.getcwd())
+# En el binario empaquetado, los `import` leen la biblioteca estandar del propio ejecutable.
+_EXE = _os.path.realpath(_sys.executable) if getattr(_sys, 'frozen', False) else None
 _real_open = _bi.open
 def _safe_open(file, mode='r', *a, **k):
     try:
         _p = _os.path.realpath(file)
     except Exception:
         raise PermissionError('ruta invalida en el sandbox')
+    if _p == _EXE and mode == 'rb':
+        return _real_open(file, mode, *a, **k)
     if _p != _CWD and not _p.startswith(_CWD + _os.sep):
         raise PermissionError('acceso a fichero fuera del sandbox: %s' % file)
     return _real_open(file, mode, *a, **k)
@@ -114,7 +119,7 @@ def _instalar_auditoria():
     cwd = norm(_CWD)
     raices = [cwd, norm(real(os.devnull))]
     for r in [sys.prefix, sys.base_prefix, sys.exec_prefix, getattr(sys, '_MEIPASS', None),
-              '/usr/share/zoneinfo', *sys.path]:
+              _EXE, '/usr/share/zoneinfo', *sys.path]:
         if r:
             raices.append(norm(real(r)))
     escribe = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
@@ -169,6 +174,43 @@ def _sandbox_env() -> dict[str, str]:
     }
 
 
+def _ejecuta(cmd: list[str], cwd: str, timeout: float) -> str:
+    """Salida estándar de `cmd`, o cadena vacía si no arranca o agota el tiempo.
+
+    `subprocess.run` no sirve: al agotarse el tiempo mata solo al proceso que lanzó. El
+    binario onefile es un cargador que relanza al de verdad, así que un bucle infinito del
+    modelo sobrevivía con las tuberías abiertas y la espera no acababa nunca.
+    """
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            env=_sandbox_env(),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except OSError:
+        return ""
+    with proc:
+        try:
+            return proc.communicate(timeout=timeout)[0]
+        except subprocess.TimeoutExpired:
+            try:
+                arbol = psutil.Process(proc.pid).children(recursive=True)
+            except psutil.Error:
+                arbol = []
+            for p in (*arbol, proc):
+                try:
+                    p.kill()
+                except (psutil.Error, OSError):
+                    pass
+            return ""
+
+
 async def _quality_code(output: str, tests: list[str], timeout: float = 10.0) -> float:
     """Calidad 0-100 EJECUTANDO el código del modelo contra casos de prueba reales.
 
@@ -192,7 +234,7 @@ async def _quality_code(output: str, tests: list[str], timeout: float = 10.0) ->
     )
 
     def _run() -> str:
-        # subprocess.run en un HILO (vía asyncio.to_thread): no usa la maquinaria de
+        # subprocess en un HILO (vía asyncio.to_thread): no usa la maquinaria de
         # subprocesos del event loop, que falla en el SelectorEventLoop de Windows. Así el
         # scorer es robusto en cualquier loop. No bloquea el loop principal (corre en thread).
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
@@ -201,26 +243,12 @@ async def _quality_code(output: str, tests: list[str], timeout: float = 10.0) ->
             # ejemplo reventaba el script y una solución correcta sacaba 0.
             script = Path(td) / "candidate.py"
             script.write_text(runner, encoding="utf-8", errors="replace")
-            try:
-                r = subprocess.run(
-                    _sandbox_cmd(str(script)),
-                    cwd=td,
-                    env=_sandbox_env(),
-                    stdin=subprocess.DEVNULL,
-                    capture_output=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=timeout,
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                )
-                return r.stdout
-            except (subprocess.SubprocessError, OSError):
-                return ""
+            return _ejecuta(_sandbox_cmd(str(script)), td, timeout)
 
     try:
         out = await asyncio.to_thread(_run)
     except Exception as e:
-        # Inesperado (subprocess.run ya atrapa sus propios fallos arriba): no tirar el
+        # Inesperado (`_ejecuta` ya atrapa sus propios fallos arriba): no tirar el
         # benchmark por esto, pero dejar rastro — un 0 silencioso aquí parecería código
         # incorrecto del modelo en vez de un fallo de infraestructura del scorer.
         logger.warning(f"Code-exec scorer failed unexpectedly: {e}")

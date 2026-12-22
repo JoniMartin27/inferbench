@@ -20,6 +20,36 @@ Todos los cambios notables de InferBench. El formato sigue
   stdio) reciben `503`.
 - Los «Modos / Features» de Ajustes desaparecen. Su preferencia guardada en el navegador se
   traduce sola a módulos apagados la primera vez que arranca la app nueva.
+- **Los motores escuchan solo en este equipo** (`127.0.0.1`). `INFERBENCH_ENGINE_HOST=0.0.0.0`
+  recupera el acceso desde la red.
+- La imagen de Docker de llama.cpp pasa a `ghcr.io/ggml-org/llama.cpp`.
+- Benchmark, medida de calidad y Serve se excluyen entre sí: comparten GPU y a la vez se
+  falseaban. La segunda petición recibe `409` con el motivo.
+- La generación de imagen usa los pasos, el tamaño y la escala propios de cada modelo cuando no
+  se piden otros.
+
+### Corregido
+- **TTFT inflado unos 250 ms en Windows**: las conexiones al motor iban por `localhost`, que
+  prueba antes IPv6. Las cifras de TTFT anteriores no son comparables con las nuevas.
+- **Instalar llama.cpp**: funciona con las versiones que hoy se publican (prereleases, `tar.gz`,
+  ARM), verifica el sha256, reintenta los cortes y no deja instalaciones a medias.
+- llama.cpp reciente no arrancaba con `--mlock` ni `--no-mmap`: se usa la opción que entienda
+  cada binario.
+- **El scorer de código funciona en la app instalada**, y su sandbox bloquea procesos, red y
+  escrituras fuera de su carpeta también por las vías indirectas.
+- Una ejecución que falla o se cancela se guarda como `error` o `cancelled` con su motivo, no
+  como `done`. Se puede parar mientras espera turno o mientras arranca el motor.
+- Una ejecución ya no se queda bloqueada si se cierra la vista que la miraba.
+- El motor solo se reutiliza si coinciden el fichero, el proyector y las opciones pedidas.
+- El plan de arranque deja sitio a los expertos de un MoE, recalcula las capas cuando el contexto
+  lo fija el usuario y no usa la VRAM total cuando la GPU está llena.
+- Serve elige una cuantización que exista en el repositorio del modelo.
+- Al cerrar la app se paran los motores y contenedores que arrancó.
+- Los contenedores de TGI y Ollama guardan los modelos entre arranques.
+
+### Seguridad
+- La API rechaza peticiones de páginas web ajenas: CORS les impedía leer la respuesta, no enviar
+  la orden.
 
 ## [0.3.0] - 2026-08-19
 

@@ -279,7 +279,7 @@ Por defecto, basadas en `core/optimizer.py`:
 - **KV-cache compresión** (`-ctk -ctv`): f16 / q8_0 / q4_0 (+ K/V independientes y presets). La **KV cuantizada fuerza `-fa on`** (llama.cpp lo exige). ⚠️ q4_0 en K es agresivo y puede degradar/romper la generación en modelos pequeños; **q8_0 es el punto dulce**
 - **KV en RAM** (`--no-kv-offload`, preset *Extremo*): libera VRAM y el contexto pasa a limitarlo la RAM
 - **MoE offload** (`--n-cpu-moe N`) para modelos MoE en GPUs pequeñas
-- **Flash Attention** (`-fa on`), **mlock** + **--no-mmap** cuando el modelo cabe entero en VRAM
+- **Flash Attention** (`-fa on`), **bloqueo en memoria** y **carga sin mmap** cuando el modelo cabe entero en VRAM. Se pasan como `--mlock`/`--no-mmap` o como `--load-mode`, según lo que acepte el `llama-server` instalado
 - **Threads** = núcleos físicos · **batch-size 2048** + **ubatch-size 512**
 - Override total via `engine_opts` (sin duplicar flags: el optimizer pone la base, tus overrides mandan)
 
@@ -381,6 +381,10 @@ Detalles que hacen que eso funcione siempre, no solo la primera vez (`frontend/e
   no hay consola, así que un arranque fallido dejaría cero rastro. Si el exe del sidecar
   falta, además sale un diálogo de error en vez de un cierre silencioso.
 - El puerto se pasa por `INFERBENCH_PORT` (que es lo que lee `backend/main.py`).
+- Los motores escuchan **solo en este equipo** (`127.0.0.1`). Para abrirlos a tu red, arranca
+  el backend con `INFERBENCH_ENGINE_HOST=0.0.0.0`: cualquiera de la red podrá usarlos, porque
+  no piden contraseña.
+- La API rechaza las peticiones que vengan de una página web ajena (`403`).
 
 ---
 
@@ -401,7 +405,7 @@ Detalles que hacen que eso funcione siempre, no solo la primera vez (`frontend/e
 │   /api/optimize       · /api/benchmark/sweep     │
 │   /api/serve/*        · /mcp  (servidor MCP)     │
 │   /api/modules        · /api/keys                │
-│   /api/quality/*                                 │
+│   /api/quality/*      · /api/system/shutdown     │
 └────┬───────────────────────────────────┬─────────┘
      │                                   │
      │ subprocess.Popen                  │ Docker SDK
@@ -427,7 +431,8 @@ Detalles que hacen que eso funcione siempre, no solo la primera vez (`frontend/e
 inferbench/
 ├── backend/
 │   ├── api/             # routers FastAPI
-│   │   └── modules.py         # /api/modules (panel Módulos)
+│   │   ├── modules.py         # /api/modules (panel Módulos)
+│   │   └── system.py          # /api/system/shutdown (cierre ordenado)
 │   ├── modules/
 │   │   ├── registry.py        # tabla de módulos: routers, prefijos, dependencias
 │   │   └── state.py           # qué está encendido (tabla module_state)
@@ -444,7 +449,9 @@ inferbench/
 │   │   ├── benchmark.py       # runner + SSE + scorer de calidad + LLM-judge
 │   │   ├── bench/
 │   │   │   ├── prompts.py     # prompts (troceo de benchmark.py en curso)
-│   │   │   └── scoring.py     # scorers (troceo de benchmark.py en curso)
+│   │   │   ├── scoring.py     # scorers (troceo de benchmark.py en curso)
+│   │   │   ├── code_exec.py   # sandbox donde se ejecuta el código del modelo
+│   │   │   └── engine_wait.py # espera al motor y dice por qué murió
 │   │   └── models_catalog.py
 │   ├── scripts/
 │   │   ├── verify_models.py   # verifica repos GGUF contra HF y deriva metadata
@@ -677,7 +684,7 @@ instalaciones donde quedaron mal marcadas.
 - [docs/MODULES.md](docs/MODULES.md): módulos de la app, qué se enciende o se apaga, dependencias, API del panel Módulos y cómo añadir un módulo
 - [docs/AUDITORIA-2026-12.md](docs/AUDITORIA-2026-12.md): auditoría de arquitectura de diciembre de 2026, qué se revisó, qué se cambió y qué queda abierto
 - [docs/COMMUNITY-ROADMAP.md](docs/COMMUNITY-ROADMAP.md) — roadmap orientado a la comunidad (mejoras priorizadas que pide la gente)
-- [CLAUDE.md](CLAUDE.md) — convenciones de desarrollo y plan de hitos M1–M9
+- [AGENTS.md](AGENTS.md): convenciones de desarrollo y plan de hitos M1–M9
 
 ---
 

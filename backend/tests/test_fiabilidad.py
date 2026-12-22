@@ -23,6 +23,7 @@ import api.benchmark as bench_api
 import core.benchmark as bm
 import db
 from core import native_runtime, serve
+from core.bench import code_exec
 from core.benchmark import BenchmarkRequest, BenchmarkRunner, _quality_code
 from main import app
 
@@ -501,7 +502,6 @@ def test_la_biblioteca_estandar_habitual_sigue_funcionando():
 
 def test_en_la_app_empaquetada_el_scorer_usa_el_modo_sandbox_del_propio_binario(monkeypatch):
     """Congelado, `sys.executable` es el backend: con `-I -c` arrancaría otro servidor."""
-    from core.bench import code_exec
 
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     orden = code_exec._sandbox_cmd("script.py")
@@ -510,3 +510,18 @@ def test_en_la_app_empaquetada_el_scorer_usa_el_modo_sandbox_del_propio_binario(
     assert "pyi_sandbox_hook.py" in spec
     gancho = (Path(db.__file__).parent / "pyi_sandbox_hook.py").read_text(encoding="utf-8")
     assert code_exec.SANDBOX_FLAG in gancho
+
+
+def test_un_bucle_infinito_no_deja_procesos_vivos(monkeypatch):
+    """El binario onefile es un cargador que relanza al de verdad: hay que matar a los dos."""
+    import psutil
+
+    cargador = "import subprocess, sys; subprocess.call([sys.executable, *sys.argv[1:]])"
+    monkeypatch.setattr(
+        code_exec, "_sandbox_cmd", lambda s: [sys.executable, "-c", cargador, "-I", s]
+    )
+    t0 = time.monotonic()
+    nota = asyncio.run(code_exec._quality_code("while True:\n    pass", ["assert True"], timeout=2))
+    assert nota == 0.0 and time.monotonic() - t0 < 8
+    for p in psutil.process_iter(["cmdline"]):
+        assert not any("candidate.py" in a for a in p.info["cmdline"] or []), "queda uno vivo"

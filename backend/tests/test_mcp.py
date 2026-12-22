@@ -68,11 +68,11 @@ async def test_get_backend_down_gives_clear_error(monkeypatch):
 
     with pytest.raises(RuntimeError) as exc:
         await mcp_server._get("/api/models")
-    assert "InferBench no está abierto" in str(exc.value)
+    assert "InferBench is not running" in str(exc.value)
 
     with pytest.raises(RuntimeError) as exc2:
         await mcp_server._post("/api/serve/unload")
-    assert "InferBench no está abierto" in str(exc2.value)
+    assert "InferBench is not running" in str(exc2.value)
 
 
 @pytest.mark.anyio

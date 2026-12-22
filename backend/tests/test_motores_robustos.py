@@ -274,7 +274,7 @@ def test_serve_respeta_la_cuantizacion_pedida(monkeypatch):
 
 def test_serve_parado_no_mata_el_motor_de_un_benchmark(monkeypatch):
     paradas = []
-    monkeypatch.setattr(native_runtime, "stop", lambda e: paradas.append(e))
+    monkeypatch.setattr(native_runtime, "stop", lambda e, outsider=False: paradas.append(e))
     mgr = serve.ServeManager()
     for cargado, esperado in (({"model": "x"}, []), ({"model": "x", "served": True}, ["llamacpp"])):
         paradas.clear()
@@ -591,3 +591,31 @@ def test_la_clave_del_juez_no_llega_a_la_base_de_datos():
     finally:
         with db._engine.begin() as c:
             c.execute(text("DELETE FROM benchmark_runs WHERE id IN ('vieja', 'rota')"))
+
+
+def test_unload_no_mata_un_benchmark_a_medio_arrancar():
+    """Entre arrancar el motor y registrar el modelo, `get_loaded()` es None."""
+    exe, args = Path(sys.executable), ["-c", "import time; time.sleep(60)"]
+    mgr = serve.ServeManager()
+    mgr.engine, mgr.phase = "llamacpp", "error"
+    with native_runtime.in_use("llamacpp", "A benchmark is running."):
+        native_runtime.start("llamacpp", exe=exe, args=args)
+        try:
+            asyncio.run(mgr.unload())
+            assert native_runtime.status("llamacpp").state == "running"
+        finally:
+            native_runtime.stop("llamacpp")
+    assert mgr.phase == "idle"
+
+
+def test_cerrar_durante_la_descarga_de_la_imagen_no_deja_contenedor(monkeypatch):
+    falso, _ = _arranca_docker(monkeypatch, "da igual")
+    falso.existe = False
+
+    def descarga(_imagen):
+        docker_mgr.stop_all()  # la app se cierra mientras tanto
+
+    monkeypatch.setattr(falso, "images", SimpleNamespace(get=descarga), raising=False)
+    with pytest.raises(RuntimeError, match="shutting down"):
+        docker_mgr.start("vllm", "img")
+    assert not falso.existe

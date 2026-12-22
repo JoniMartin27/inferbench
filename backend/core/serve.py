@@ -160,8 +160,11 @@ class ServeManager:
         cargado = native_runtime.get_loaded(engine) if engine else None
         if not engine or (cargado is not None and not cargado.get("served")):
             return
-        await asyncio.to_thread(native_runtime.stop, engine)
-        native_runtime.set_loaded(engine, None)
+        # Sin registrar aún puede ser el de un benchmark a medio arrancar: ese no se para.
+        try:
+            await asyncio.to_thread(native_runtime.stop, engine, outsider=cargado is None)
+        except native_runtime.EngineBusyError:
+            return
 
     async def _clear_gpu(self) -> None:
         """Para el motor nativo que haya, sea de Serve o lo dejara puesto un benchmark.

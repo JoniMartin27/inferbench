@@ -462,6 +462,11 @@ def _rename_dir(src: Path, dst: Path) -> None:
 def _replace_dir(_stop: threading.Event, new: Path, target: Path, old: Path) -> None:
     """Pone `new` en el sitio de `target`, dejando lo anterior en `old`."""
     had_previous = target.exists()
+    # Sin nuestra marca puede ser un motor que puso el usuario a mano: no se borra. Se aparta
+    # directamente fuera de la carpeta temporal, que se elimina pase lo que pase.
+    ajeno = had_previous and _read_marker(target) is None
+    if ajeno:
+        old = target.with_name(f"{target.name}-previous-{uuid.uuid4().hex[:6]}")
     if had_previous:
         try:
             _rename_dir(target, old)
@@ -470,8 +475,6 @@ def _replace_dir(_stop: threading.Event, new: Path, target: Path, old: Path) -> 
                 f"Cannot replace {target} because its files are in use. "
                 "Stop the running engine and try again."
             ) from e
-    # Sin nuestra marca puede ser un motor que puso el usuario a mano: no se borra.
-    ajeno = had_previous and _read_marker(old) is None
     try:
         _rename_dir(new, target)
     except OSError:
@@ -479,9 +482,7 @@ def _replace_dir(_stop: threading.Event, new: Path, target: Path, old: Path) -> 
             _rename_dir(old, target)
         raise
     if ajeno:
-        copia = target.with_name(f"{target.name}-previous-{uuid.uuid4().hex[:6]}")
-        _rename_dir(old, copia)
-        logger.warning(f"Había una instalación ajena o incompleta en {target}: queda en {copia}")
+        logger.warning(f"Había una instalación ajena o incompleta en {target}: queda en {old}")
 
 
 def _clean_stale_staging(_stop: threading.Event, target: Path) -> None:

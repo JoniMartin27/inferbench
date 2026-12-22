@@ -20,6 +20,7 @@ except ImportError:  # docker SDK no instalado
 
 CONTAINER_PREFIX = "inferbench-"
 _RUN_LOCK = threading.Lock()  # crear un contenedor y parar todos no se pueden cruzar
+_cierres = 0  # veces que se ha pedido parar todo
 _STARTED: set[str] = set()  # motores cuyo contenedor ha arrancado este proceso
 
 
@@ -237,6 +238,7 @@ def start(
     `volumes`: docker SDK style {"/host/path": {"bind": "/cont/path", "mode": "ro"}}
     `guard`: se llama con la imagen ya descargada; si lanza, no se toca ningún contenedor.
     """
+    cierres = _cierres
     c = _client()
     name = container_name(engine_id)
 
@@ -289,6 +291,8 @@ def start(
             return c.containers.run(**run_kwargs), False
 
     with _RUN_LOCK:
+        if cierres != _cierres:  # la app se ha cerrado durante la descarga de la imagen
+            raise RuntimeError(f"{engine_id} was not started: InferBench is shutting down.")
         if guard:
             guard()
         _STARTED.add(engine_id)  # antes de crearlo: si la app se cierra ahora, hay que pararlo
@@ -318,7 +322,9 @@ def start(
 
 def stop_all() -> None:
     """Para los contenedores que ha arrancado este proceso (al cerrar la app)."""
+    global _cierres
     with _RUN_LOCK:
+        _cierres += 1
         for engine_id in list(_STARTED):
             try:
                 stop(engine_id)

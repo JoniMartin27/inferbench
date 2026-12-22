@@ -162,7 +162,18 @@ function useBenchmarkController() {
           }
           if (evt.type === "start") setResults((rows) => dropRun(rows, run.run_id));
           else if (evt.type === "result") setResults((rows) => addResult(rows, run, evt.result));
-          else if (evt.type === "done") settle(run, evt);
+          else if (evt.type === "done") {
+            settle(run, evt);
+            // Lo guardado manda: si se perdió algún aviso por el camino, aquí se completa.
+            const saved = settledRef.current;
+            api
+              .run(run.run_id)
+              .then((detail) => {
+                if (settledRef.current !== saved) return; // ya ha empezado otra
+                setResults((rows) => detail.results.reduce((acc, r) => addResult(acc, run, r), rows));
+              })
+              .catch(() => {}); // con Resultados apagado no se puede leer
+          }
         },
         { resume },
       );

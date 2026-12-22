@@ -24,6 +24,7 @@ export const es = {
     contextHelp: "Vacío: la mayor que cabe.",
     contextError: "Escribe un número entero entre {min} y {max}.",
     start: "Cargar y empezar",
+    failed: "No se ha podido cargar",
     replace: "Cargar este modelo",
   },
   busy: {
@@ -243,6 +244,7 @@ export const en = {
     contextHelp: "Empty: the largest that fits.",
     contextError: "Enter a whole number between {min} and {max}.",
     start: "Load and start",
+    failed: "Couldn't load it",
     replace: "Load this model",
   },
   busy: {

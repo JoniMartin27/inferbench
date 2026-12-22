@@ -17,6 +17,7 @@ import { fixExpertVersions } from "../../lib/modelGuide.js";
 import { useBenchmark } from "../../state/benchmark.jsx";
 import { useDraft } from "../../state/prefs.jsx";
 import { useQuality } from "../../state/quality.jsx";
+import { useBestConfigs } from "../../state/catalog.js";
 import { useApiKeys, useEngines, useLocalModels, useModels, useOptimize, useQuants } from "../../state/queries.js";
 import { useServe } from "../../state/serve.js";
 
@@ -69,13 +70,17 @@ export function useMeasureForm() {
   const modelId = versioned ? form.model : null;
   const quantsQuery = useStableQuants({ engine: form.engine, modelId, kvCache, contextLen });
   const optimize = useOptimize(form.engine, modelId);
-  const optimal = optimize.data?.config.feasible ? optimize.data.config.quant : null;
+  // La recomendada en la ficha y en Usar; `optimize` baja la calidad lo que haga falta para que quepa.
+  const safe = useBestConfigs();
+  const optimal =
+    safe.data?.find((r) => r.model.id === modelId && r.config.engine === form.engine)?.config.quant ??
+    (optimize.data?.config.feasible ? optimize.data.config.quant : null);
   const best = optimize.data?.config;
   const quants = useMemo(
     () => (versioned && quantsQuery.data ? fixExpertVersions(quantsQuery.data, best) : undefined),
     [versioned, quantsQuery.data, best],
   );
-  const checking = versioned && ((!quants && quantsQuery.isPending) || optimize.isPending);
+  const checking = versioned && ((!quants && quantsQuery.isPending) || optimize.isPending || safe.isPending);
 
   const resolved = useMemo(
     () => resolveForm(form, { model, quants, optimal, localFile }),

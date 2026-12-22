@@ -217,10 +217,10 @@ export function CodeBlock({ children, label, wrap = true, maxHeight = "max-h-96"
 export function Meta({ children, className }) {
   return (
     <span className={cx("inline-flex flex-wrap items-baseline gap-x-2 text-muted", className)}>
-      {Children.toArray(children).map((child, i) => (
+      {Children.toArray(children).map((child, i, all) => (
         <span key={i} className="inline-flex gap-x-2">
-          {i > 0 && <span aria-hidden>·</span>}
           <span>{child}</span>
+          {i < all.length - 1 && <span aria-hidden>·</span>}
         </span>
       ))}
     </span>

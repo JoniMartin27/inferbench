@@ -1,4 +1,5 @@
 // Decisión 2: qué versión comprimida, o varias para compararlas.
+import { ChevronDown, ChevronUp } from "lucide-react";
 import { useState } from "react";
 import { useI18n, useT } from "../../i18n/index.jsx";
 import { QuantName, Verdict } from "../../components/domain.jsx";
@@ -122,7 +123,7 @@ function Versions({ measure }) {
       )}
       {comparing ? <SeveralVersions measure={measure} rows={rows} /> : <OneVersion measure={measure} rows={rows} />}
       {hidden > 0 && short.length > 0 && (
-        <Button size="sm" variant="ghost" className="-ml-3 self-start" aria-expanded={all} onClick={() => setAll((v) => !v)}>
+        <Button size="sm" variant="ghost" className="-ml-3 self-start" icon={all ? ChevronUp : ChevronDown} aria-expanded={all} onClick={() => setAll((v) => !v)}>
           {all ? t("measure.version.less") : t("measure.version.more", { n: hidden })}
         </Button>
       )}

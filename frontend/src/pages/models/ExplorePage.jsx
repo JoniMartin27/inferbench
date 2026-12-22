@@ -134,7 +134,7 @@ export default function ExplorePage() {
         {({ text, image, hidden }) => (
           <>
             {/* Las recomendaciones llevan su propio cálculo: con otros supuestos no cuadrarían. */}
-            {browsing && isDefaultCalc(filters) && <Recommended low={filters.low} onLow={(low) => onChange({ low })} />}
+            {browsing && isDefaultCalc(filters) && <Recommended rows={catalog.data} low={filters.low} onLow={(low) => onChange({ low })} />}
             <p role="status" className="sr-only">
               {t("models.list.count", { n: text.length + image.length })}
             </p>

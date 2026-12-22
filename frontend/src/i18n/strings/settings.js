@@ -104,7 +104,7 @@ export const es = {
     fallback: "Si no la defines",
     vars: {
       gpuReserve: {
-        purpose: "GB de memoria de la gráfica que se dejan libres para la pantalla en los motores con Docker.",
+        purpose: "GB de memoria de la gráfica que se reservan para la pantalla. Cuentan al decir si un modelo va fluido y limitan los motores con Docker.",
         fallback: "2 GB o el 25 % de la memoria, lo que sea mayor",
       },
       nativeMargin: {
@@ -241,7 +241,7 @@ export const en = {
     fallback: "If you don't set it",
     vars: {
       gpuReserve: {
-        purpose: "GB of graphics memory left free for the screen by engines running with Docker.",
+        purpose: "GB of graphics memory kept for the screen. They count when saying whether a model runs smoothly, and limit engines running with Docker.",
         fallback: "2 GB or 25% of the memory, whichever is larger",
       },
       nativeMargin: {

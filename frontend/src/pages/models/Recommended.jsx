@@ -2,7 +2,7 @@
 import { Damage, ModelUses, QuantName, useEngineName } from "../../components/domain.jsx";
 import { useI18n } from "../../i18n/index.jsx";
 import { pickRecommended } from "../../lib/catalog.js";
-import { modelUses } from "../../lib/domain.js";
+import { DEFAULT_COMPAT, modelUses } from "../../lib/domain.js";
 import { formatGb, formatParams, formatPercent } from "../../lib/format.js";
 import { Callout, Card, QueryState, Section, Switch, Term } from "../../ui/index.js";
 import { ModelRow } from "./ModelList.jsx";
@@ -25,7 +25,8 @@ function MeasuredLoss({ damage }) {
   );
 }
 
-export function Recommended({ low, onLow }) {
+// rows: el catálogo, con el cálculo de la lista de abajo.
+export function Recommended({ rows: catalog, low, onLow }) {
   const { t, lang } = useI18n();
   const engineName = useEngineName();
   const query = useBestConfigs({ low });
@@ -40,7 +41,8 @@ export function Recommended({ low, onLow }) {
     >
       <QueryState query={query} loadingLabel={t("models.recommended.loading")}>
         {(all) => {
-          const rows = pickRecommended(all);
+          const rows = pickRecommended(all, catalog);
+          const listed = new Map(catalog.map((r) => [r.model.id, r]));
           if (!rows.length) return <Callout>{t("models.recommended.none")}</Callout>;
           return (
             <Card as="ul" padded={false} className="overflow-hidden">
@@ -60,7 +62,8 @@ export function Recommended({ low, onLow }) {
                       <MeasuredLoss damage={damage} />
                     </span>
                   }
-                  needs={formatGb(config.estimated_total_gb, lang)}
+                  // La cifra del backend cuenta con la conversación más larga que cabe: no se puede comparar.
+                  needs={config.quant === DEFAULT_COMPAT.quant ? formatGb(listed.get(model.id)?.totalGb, lang) : null}
                   status={config.status}
                 />
               ))}

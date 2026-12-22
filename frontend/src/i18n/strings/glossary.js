@@ -59,7 +59,7 @@ export const es = {
   kv: {
     name: "Compresión de la memoria de conversación (KV cache)",
     short: "Guarda la conversación ocupando menos memoria, a cambio de una pequeña pérdida de precisión.",
-    more: "Libera sitio para un modelo mayor o para conversaciones más largas. Con «Equilibrada» la pérdida es mínima.",
+    more: "Libera sitio para un modelo mayor o para conversaciones más largas. Con «Ligera» la pérdida es mínima.",
   },
   moe: {
     name: "Mezcla de expertos (MoE)",
@@ -197,7 +197,7 @@ export const en = {
   kv: {
     name: "Conversation memory compression (KV cache)",
     short: "Stores the conversation in less memory, at the cost of a little precision.",
-    more: "Frees room for a bigger model or longer conversations. With “Balanced”, the loss is minimal.",
+    more: "Frees room for a bigger model or longer conversations. With “Light”, the loss is minimal.",
   },
   moe: {
     name: "Mixture of experts (MoE)",

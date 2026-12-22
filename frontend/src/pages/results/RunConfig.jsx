@@ -1,6 +1,7 @@
 // Con qué se midió: configuración legible y equipo.
 import { QuantName, useEngineName } from "../../components/domain.jsx";
 import { useI18n } from "../../i18n/index.jsx";
+import { COMPRESSION_KV } from "../../lib/benchmarkConfig.js";
 import { kvLabel } from "../../lib/exportResults.js";
 import { NO_DATA, formatGb, formatNumber } from "../../lib/format.js";
 import { Disclosure, Facts, Mono, Section, Term } from "../../ui/index.js";
@@ -8,8 +9,15 @@ import { Disclosure, Facts, Mono, Section, Term } from "../../ui/index.js";
 // Lo que ya se enseña con su nombre no se repite en «todas las opciones».
 const SHOWN = ["contextLen", "kvCacheK", "kvCacheV", "kvCache", "nkvo", "ngl", "nglMode"];
 
-export const kvText = (kv, t) =>
-  !kv ? t("common.auto") : kv === "f16" ? t("results.config.kvNone") : t("results.config.kvSome", { type: kv });
+// El mismo nombre que al elegirla en Medir, con su tipo técnico.
+const KV_LEVEL = Object.fromEntries(
+  ["quality", "balanced", "compressed", "aggressive"].map((id) => [kvLabel({ engine_opts: { kvCacheK: COMPRESSION_KV[id].kvK, kvCacheV: COMPRESSION_KV[id].kvV } }), id]),
+);
+export function kvText(kv, t) {
+  if (!kv) return t("common.auto");
+  if (kv === "f16") return t("results.config.kvNone");
+  return KV_LEVEL[kv] ? `${t(`measure.kv.${KV_LEVEL[kv]}.label`)} (${kv})` : t("results.config.kvSome", { type: kv });
+}
 
 export function RunConfig({ summary, cloud }) {
   const { t, lang } = useI18n();

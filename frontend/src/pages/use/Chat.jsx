@@ -5,7 +5,7 @@ import { useI18n } from "../../i18n/index.jsx";
 import { DEFAULT_CHAT_SETTINGS, contextUse } from "../../lib/chat.js";
 import { formatNumber } from "../../lib/format.js";
 import { useDraft } from "../../state/prefs.jsx";
-import { Button, Callout, useConfirm } from "../../ui/index.js";
+import { Button, Callout, useConfirm, useStickyBar } from "../../ui/index.js";
 import { Turn } from "./Answer.jsx";
 import { ChatSettings } from "./ChatSettings.jsx";
 import { clearChat, retryLast, sendMessage, stopAnswer, useChat } from "./chatStore.js";
@@ -66,6 +66,7 @@ export function Chat({ status }) {
   const [draft, setDraft] = useDraft("use.message", "");
   const [settings, setSettings] = useDraft("use.settings", DEFAULT_CHAT_SETTINGS);
   const [tuning, setTuning] = useState(false);
+  const bar = useStickyBar();
   const input = useRef(null);
   const last = useRef(null);
   const context = status.context;
@@ -145,7 +146,7 @@ export function Chat({ status }) {
       </div>
 
       {/* Siempre a la vista, también con una conversación larga. */}
-      <div className="sticky bottom-0 -mx-1 flex flex-col gap-2 border-t border-line bg-bg px-1 pb-4 pt-4">
+      <div ref={bar} className="sticky bottom-0 -mx-1 flex flex-col gap-2 border-t border-line bg-bg px-1 pb-4 pt-4">
         {use && use.level !== "ok" && (
           <Callout tone={use.level === "full" ? "bad" : "warn"} live>
             {t(use.level === "full" ? "use.chat.contextFull" : "use.chat.contextHigh", {

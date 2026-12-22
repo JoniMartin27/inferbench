@@ -71,7 +71,7 @@ export const es = {
     runsCode: "Las preguntas de «Escribir código» ejecutan en tu equipo lo que escribe el modelo, para comprobar si funciona. Se hace en un entorno aislado, sin acceso a internet ni a tus ficheros. Si prefieres que no se ejecute nada, desmárcalas.",
   },
   advanced: {
-    kv: "memoria {level}",
+    kv: "conversación: {level}",
     auto: "todo en automático",
     touched: "{n|ajuste cambiado|ajustes cambiados}",
   },
@@ -93,9 +93,9 @@ export const es = {
   kv: {
     lead: "Lo que el modelo recuerda de la conversación también ocupa memoria de la gráfica. Comprimirlo deja sitio para textos más largos.",
     quality: { label: "Sin comprimir", help: "Máxima fidelidad. Es la que más memoria ocupa, así que cabe menos texto." },
-    balanced: { label: "Equilibrada", help: "Ocupa la mitad y no se nota en las respuestas. Es la recomendada." },
-    compressed: { label: "Comprimida", help: "Ocupa algo más de un tercio. Puede perder algún detalle en textos largos." },
-    aggressive: { label: "Muy comprimida", help: "Ocupa una cuarta parte. Puede confundirse en textos largos o con datos exactos." },
+    balanced: { label: "Ligera", help: "Ocupa la mitad y no se nota en las respuestas. Es la recomendada." },
+    compressed: { label: "Media", help: "Ocupa algo más de un tercio. Puede perder algún detalle en textos largos." },
+    aggressive: { label: "Fuerte", help: "Ocupa una cuarta parte. Puede confundirse en textos largos o con datos exactos." },
     extreme: { label: "Extrema", help: "Además la guarda en la RAM: no gasta memoria de la gráfica, pero responde bastante más despacio." },
   },
   memory: {
@@ -279,7 +279,7 @@ export const es = {
     score: "Saca {score} de 100 en acierto.",
     questions: "Preguntas contestadas",
     ofTotal: "{n} de {total}",
-    byQuestion: "Pregunta por pregunta",
+    byQuestion: "Pregunta a pregunta",
     questionErrors: "Algunas preguntas han fallado",
     why: "Qué ha pasado",
     failedVersion: "La versión {quant} no se ha podido medir",
@@ -287,7 +287,7 @@ export const es = {
     substituted: "La que pediste, {asked}, no se ha podido descargar. En Resultados aparece guardada como {asked}, pero las cifras son de {quant}.",
     details: "Ver resultado completo",
     compare: "Ver comparación completa",
-    repeat: "Repetir prueba",
+    repeat: "Repetir la prueba",
     keptAlive: "El modelo sigue cargado y ocupa memoria de la gráfica. Puedes liberarla deteniendo el motor.",
   },
   best: {
@@ -373,7 +373,7 @@ export const en = {
     runsCode: "The “Write code” questions run what the model writes on your computer, to check that it works. This happens in an isolated environment, with no access to the internet or your files. If you'd rather nothing was run, untick them.",
   },
   advanced: {
-    kv: "{level} memory",
+    kv: "conversation: {level}",
     auto: "everything automatic",
     touched: "{n|setting changed|settings changed}",
   },
@@ -395,9 +395,9 @@ export const en = {
   kv: {
     lead: "What the model remembers of the conversation also takes graphics memory. Compressing it makes room for longer texts.",
     quality: { label: "Uncompressed", help: "Highest fidelity. It takes the most memory, so less text fits." },
-    balanced: { label: "Balanced", help: "Takes half the memory with no visible effect on the answers. This is the recommended one." },
-    compressed: { label: "Compressed", help: "Takes a little over a third. It may lose the odd detail in long texts." },
-    aggressive: { label: "Very compressed", help: "Takes a quarter. It may get mixed up with long texts or exact data." },
+    balanced: { label: "Light", help: "Takes half the memory with no visible effect on the answers. This is the recommended one." },
+    compressed: { label: "Medium", help: "Takes a little over a third. It may lose the odd detail in long texts." },
+    aggressive: { label: "Strong", help: "Takes a quarter. It may get mixed up with long texts or exact data." },
     extreme: { label: "Extreme", help: "Also keeps it in RAM: it uses no graphics memory, but answers quite a bit slower." },
   },
   memory: {

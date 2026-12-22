@@ -114,6 +114,7 @@ export const es = {
   },
 
   speed: {
+    unstable: "La velocidad cambió mucho entre repeticiones. Repite la prueba sin otros programas usando la gráfica para fiarte de ella.",
     instant: "Escribe a {value}, mucho más deprisa de lo que se lee.",
     faster: "Escribe a {value}, más deprisa de lo que se lee.",
     reading: "Escribe a {value}, más o menos al ritmo al que se lee.",
@@ -236,6 +237,7 @@ export const es = {
     metric: { speed: "Velocidad", score: "Acierto", vram: "Memoria de la gráfica", ttft: "Espera inicial" },
     pickerTitle: "Añadir una prueba",
     pickerNone: "No queda ninguna prueba que añadir",
+    pickerCount: "{n|prueba|pruebas}",
   },
 };
 
@@ -355,6 +357,7 @@ export const en = {
   },
 
   speed: {
+    unstable: "The speed changed a lot between repetitions. Repeat the test with no other programs using the graphics card before trusting it.",
     instant: "It writes at {value}, much faster than you can read.",
     faster: "It writes at {value}, faster than you read.",
     reading: "It writes at {value}, roughly at reading pace.",
@@ -476,5 +479,6 @@ export const en = {
     metric: { speed: "Speed", score: "Accuracy", vram: "Graphics memory", ttft: "Initial wait" },
     pickerTitle: "Add a test",
     pickerNone: "There are no more tests to add",
+    pickerCount: "{n|test|tests}",
   },
 };

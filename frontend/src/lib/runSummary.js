@@ -77,6 +77,9 @@ export function outcomeOf(summary) {
   return summary.answered < summary.total ? "partial" : "done";
 }
 
+// La velocidad varió tanto entre repeticiones que la media dice poco.
+export const isUnstable = ({ speed, speedMargin }) => speed > 0 && speedMargin > speed * 0.25;
+
 // Velocidad comparada con leer. El umbral es el mismo que da el glosario (unos 10 tok/s).
 export function speedLevel(tps) {
   if (tps == null) return null;

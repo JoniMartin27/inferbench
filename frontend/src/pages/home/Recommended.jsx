@@ -1,7 +1,7 @@
 import { SearchX } from "lucide-react";
 import { ModelUses, Verdict } from "../../components/domain.jsx";
 import { useI18n } from "../../i18n/index.jsx";
-import { formatParams } from "../../lib/format.js";
+import { formatGb, formatParams } from "../../lib/format.js";
 import { pickRecommended } from "../../lib/home.js";
 import { useModules } from "../../state/modules.jsx";
 import { useRecommendations } from "../../state/queries.js";
@@ -42,7 +42,7 @@ export function Recommended({ compat }) {
     }
     return (
       <Card as="ul" padded={false} className="divide-y divide-line">
-        {rows.map(({ model, status }) => (
+        {rows.map(({ model, status, totalGb }) => (
           <li key={model.id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-5 py-4">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -51,6 +51,7 @@ export function Recommended({ compat }) {
               </div>
               <Meta className="mt-1 text-sm">
                 {formatParams(model.params_b, lang)}
+                {totalGb != null && t("models.list.needs", { size: formatGb(totalGb, lang) })}
                 <ModelUses model={model} />
               </Meta>
             </div>

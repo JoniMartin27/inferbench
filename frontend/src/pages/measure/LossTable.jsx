@@ -1,5 +1,6 @@
 // Resultado de un modelo: la conclusión, cuánto se nota cada versión y, si se pide, las medidas
 // técnicas.
+import { ChevronDown, ChevronUp } from "lucide-react";
 import { useState } from "react";
 import { useI18n } from "../../i18n/index.jsx";
 import { Damage, QuantName } from "../../components/domain.jsx";
@@ -76,7 +77,7 @@ export function LossTable({ result }) {
       </p>
       <DataTable caption={t("compression.table.caption", { model: modelo })} columns={columns} rows={medidas} rowKey={(m) => m.quant} />
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Button size="sm" variant="ghost" className="-ml-3" aria-expanded={full} onClick={() => setFull((v) => !v)}>
+        <Button size="sm" variant="ghost" className="-ml-3" icon={full ? ChevronUp : ChevronDown} aria-expanded={full} onClick={() => setFull((v) => !v)}>
           {t(full ? "measure.table.less" : "common.technicalDetail")}
         </Button>
         {full && (

@@ -6,13 +6,14 @@ import { ModelPicker } from "../../components/ModelPicker.jsx";
 import { ModelUses, useModelName } from "../../components/domain.jsx";
 import { useI18n } from "../../i18n/index.jsx";
 import { isImageModel, quantLevel } from "../../lib/domain.js";
-import { httpStatus } from "../../lib/errors.js";
+import { httpStatus, humanizeError } from "../../lib/errors.js";
 import { formatGb, formatNumber, formatParams } from "../../lib/format.js";
 import { EMPTY_LOAD, buildLoadBody, contextError, usableQuants } from "../../lib/serveForm.js";
+import { useBestConfigs } from "../../state/catalog.js";
 import { useBenchmark } from "../../state/benchmark.jsx";
 import { useDraft } from "../../state/prefs.jsx";
 import { useQuality } from "../../state/quality.jsx";
-import { useLocalModels, useModel, useOptimize, useQuants, useRecommendations } from "../../state/queries.js";
+import { useLocalModels, useModel, useQuants, useRecommendations } from "../../state/queries.js";
 import { useServe } from "../../state/serve.js";
 import {
   Button,
@@ -25,7 +26,6 @@ import {
   NumberInput,
   Section,
   Select,
-  useToast,
 } from "../../ui/index.js";
 
 // Qué ocupa la gráfica, con enlace. `other`: lo que dijo el backend al rechazar la carga.
@@ -64,12 +64,12 @@ function useDownloadNote(model, quant, quants) {
 */
 export function LoadPanel({ title, note, preset, replacing, onCancel, onDone }) {
   const { t, lang } = useI18n();
-  const toast = useToast();
   const { load } = useServe();
   const [form, setForm] = useDraft("use.load", { ...EMPTY_LOAD, ...preset });
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [rejected, setRejected] = useState(null); // { model? } si el backend dijo que la gráfica está ocupada
+  const [error, setError] = useState(null);
   const context = useRef(null);
   const occupied = useBusy(rejected);
 
@@ -85,7 +85,8 @@ export function LoadPanel({ title, note, preset, replacing, onCancel, onDone }) 
   const model = chosen.data ?? (form.model ? null : suggestion);
   const image = isImageModel(model);
   const textId = image ? null : model?.id;
-  const best = useOptimize("llamacpp", textId).data?.config;
+  // La misma recomendación que la ficha, y la que elige el servidor si no se le dice versión.
+  const best = useBestConfigs().data?.find((r) => r.model.id === textId && r.config.engine === "llamacpp")?.config;
   const quants = useQuants({ engine: "llamacpp", modelId: textId });
   const usable = usableQuants(quants.data);
   const auto = best?.feasible ? best.quant : null;
@@ -102,6 +103,7 @@ export function LoadPanel({ title, note, preset, replacing, onCancel, onDone }) 
     }
     setBusy(true);
     setRejected(null);
+    setError(null);
     try {
       await load(buildLoadBody({ ...form, quant }, model));
       onDone?.();
@@ -110,8 +112,8 @@ export function LoadPanel({ title, note, preset, replacing, onCancel, onDone }) 
       if (httpStatus(e) === 409) {
         const active = await api.activeBenchmarks().catch(() => null);
         if (active?.runs.length || active?.sweep) setRejected({ model: active.runs[0]?.model });
-        else toast.error(e);
-      } else toast.error(e);
+        else setError(e);
+      } else setError(e);
     } finally {
       setBusy(false);
     }
@@ -183,6 +185,11 @@ export function LoadPanel({ title, note, preset, replacing, onCancel, onDone }) 
           </>
         )}
         <div className="flex flex-col gap-3 border-t border-line pt-5">
+          {error && (
+            <Callout tone="bad" live title={t("use.load.failed")}>
+              {humanizeError(error, t)}
+            </Callout>
+          )}
           {download && !none && <p className="text-muted">{download}</p>}
           <div className="flex flex-wrap items-start gap-3">
             <Button

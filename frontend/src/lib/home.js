@@ -16,10 +16,10 @@ export function largestFluid(rows) {
   mejores de los demás.
 */
 export function pickRecommended(recommendations, rows, count = 4) {
-  const status = new Map((rows ?? []).map((r) => [r.model.id, r.status]));
+  const listed = new Map((rows ?? []).map((r) => [r.model.id, r]));
   return (recommendations ?? [])
     .filter((r) => !isImageModel(r.model))
-    .map((r) => ({ model: r.model, status: status.get(r.model.id) }))
+    .map((r) => ({ model: r.model, status: listed.get(r.model.id)?.status, totalGb: listed.get(r.model.id)?.totalGb }))
     .filter((r) => isUsableStatus(r.status))
     .sort((a, b) => verdictRank(a.status) - verdictRank(b.status))
     .slice(0, count);

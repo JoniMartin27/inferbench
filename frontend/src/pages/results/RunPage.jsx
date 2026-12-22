@@ -6,7 +6,7 @@ import { useI18n } from "../../i18n/index.jsx";
 import { isCloud, isImageModel } from "../../lib/domain.js";
 import { translateDetail } from "../../lib/errors.js";
 import { formatDateTime, formatGb, formatMs, formatNumber, formatSpeed } from "../../lib/format.js";
-import { failureOf, outcomeOf, scoreLevel, speedLevel, summarizeRun, weakSpots } from "../../lib/runSummary.js";
+import { failureOf, isUnstable, outcomeOf, scoreLevel, speedLevel, summarizeRun, weakSpots } from "../../lib/runSummary.js";
 import { useModel, useRun } from "../../state/queries.js";
 import {
   Button,
@@ -72,6 +72,7 @@ function Conclusion({ summary, usable }) {
       <Card className="flex flex-col gap-4">
         <div className="flex max-w-prose flex-col gap-2 text-lg">
           {speed && <p>{t(`results.speed.${speed}`, { value: formatSpeed(summary.speed, lang) })}</p>}
+          {isUnstable(summary) && <p>{t("results.speed.unstable")}</p>}
           {score && <p>{t(`results.accuracy.${score}`, { value: formatNumber(summary.score, lang) })}</p>}
           {weak.length > 0 ? (
             <p>

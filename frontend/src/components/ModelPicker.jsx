@@ -42,6 +42,16 @@ function Group({ title, children }) {
   );
 }
 
+// Lo que cambia al escribir, para quien no ve la lista.
+function PickerCount({ n }) {
+  const { t } = useI18n();
+  return (
+    <p role="status" className="sr-only">
+      {t("picker.count", { n })}
+    </p>
+  );
+}
+
 function CatalogList({ engine, kind, query, onPick }) {
   const { t, lang } = useI18n();
   const compat = useCatalog({ engine });
@@ -92,6 +102,7 @@ function CatalogList({ engine, kind, query, onPick }) {
     <QueryState query={compat}>
       {() => (
         <>
+          <PickerCount n={rows.length} />
           {top.length > 0 && <Group title={t("picker.recommended")}>{top.map(row)}</Group>}
           {rows.length > 0 && <Group title={query ? t("picker.matches") : t("picker.all")}>{rows.map(row)}</Group>}
           {rows.length === 0 && (
@@ -126,6 +137,7 @@ function LocalList({ query, onPick }) {
         if (!rows.length) {
           return (
             <div className="p-6">
+              <PickerCount n={0} />
               <EmptyState
                 icon={FolderSearch}
                 title={query ? t("picker.empty") : t("picker.noLocal")}
@@ -137,23 +149,26 @@ function LocalList({ query, onPick }) {
           );
         }
         return (
-          <ul className="py-2">
-            {rows.map((file) => (
-              <Row
-                key={file.path}
-                title={file.filename}
-                meta={
-                  [formatGb(file.size_gb, lang), formatParams(file.params_b, lang), file.mmproj && t("domain.use.vision")]
-                }
-                aside={
-                  <span className="hidden shrink-0 text-sm sm:block">
-                    <QuantName quant={file.quant} />
-                  </span>
-                }
-                onClick={() => onPick({ local: file })}
-              />
-            ))}
-          </ul>
+          <>
+            <PickerCount n={rows.length} />
+            <ul className="py-2">
+              {rows.map((file) => (
+                <Row
+                  key={file.path}
+                  title={file.filename}
+                  meta={
+                    [formatGb(file.size_gb, lang), formatParams(file.params_b, lang), file.mmproj && t("domain.use.vision")]
+                  }
+                  aside={
+                    <span className="hidden shrink-0 text-sm sm:block">
+                      <QuantName quant={file.quant} />
+                    </span>
+                  }
+                  onClick={() => onPick({ local: file })}
+                />
+              ))}
+            </ul>
+          </>
         );
       }}
     </QueryState>

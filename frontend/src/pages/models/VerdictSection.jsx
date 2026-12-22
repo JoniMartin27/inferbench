@@ -11,8 +11,9 @@ import { Card, Meta, QueryState, Section, Term, cx } from "../../ui/index.js";
 // Lo que pide el modelo frente a la memoria de la gráfica. El dibujo repite lo que dice el texto.
 function MemoryNeed({ need, hardware }) {
   const { t, lang } = useI18n();
-  const vram = hardware.primary_vram_gb;
-  if (!vram) return <p>{t("models.verdict.noGpu", { need: formatGb(need, lang), ram: formatGb(hardware.ram_gb, lang) })}</p>;
+  const total = hardware.primary_vram_gb;
+  const vram = hardware.usable_vram_gb ?? total; // sin lo que se queda la pantalla
+  if (!total) return <p>{t("models.verdict.noGpu", { need: formatGb(need, lang), ram: formatGb(hardware.ram_gb, lang) })}</p>;
   const scale = Math.max(need, vram) * 1.05;
   const fits = need <= vram;
   return (
@@ -26,7 +27,7 @@ function MemoryNeed({ need, hardware }) {
       </div>
       <p>
         {t("models.verdict.needs", { need: formatGb(need, lang) })}{" "}
-        <Term k="vram">{t("models.verdict.has", { vram: formatGb(vram, lang) })}</Term>.
+        {t(vram < total ? "models.verdict.hasUsable" : "models.verdict.has", { vram: formatGb(total, lang), usable: formatGb(vram, lang) })}.
       </p>
     </div>
   );

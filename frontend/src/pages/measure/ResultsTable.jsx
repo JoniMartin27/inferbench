@@ -1,5 +1,6 @@
 // Una fila por pregunta contestada. Por defecto, lo que se entiende sin saber del tema; el resto
 // de medidas, con un botón.
+import { ChevronDown, ChevronUp } from "lucide-react";
 import { useState } from "react";
 import { useI18n } from "../../i18n/index.jsx";
 import { PromptName, Score } from "../../components/domain.jsx";
@@ -101,7 +102,7 @@ export function ResultsTable({ results, showVersion, substitutions = {}, cloud }
         rows={results}
         rowKey={(r) => `${r.run_id}-${r.prompt_id}`}
       />
-      <Button size="sm" variant="ghost" className="-ml-3 self-start" aria-expanded={full} onClick={() => setFull((v) => !v)}>
+      <Button size="sm" variant="ghost" className="-ml-3 self-start" icon={full ? ChevronUp : ChevronDown} aria-expanded={full} onClick={() => setFull((v) => !v)}>
         {t(full ? "measure.table.less" : "measure.table.more")}
       </Button>
     </div>

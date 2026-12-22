@@ -1,5 +1,5 @@
 // Un motor: qué es, en qué estado está y la única acción que toca.
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -40,6 +40,8 @@ export function EngineRow({ engine, keysOn, keySaved, onStart, onLogs }) {
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState(null);
   const asking = useRef(false);
+  const row = useRef(null);
+  const acted = useRef(false);
 
   const { id, name } = engine.meta;
   const progress = installing[id] ?? null;
@@ -49,7 +51,13 @@ export function EngineRow({ engine, keysOn, keySaved, onStart, onLogs }) {
   const usedByServe = status.action === "stop" && serve.status?.engine === id && serve.status.served;
   const label = (action) => t("engines.actionFor", { action: t(`engines.action.${action}`), engine: name });
 
+  // Al instalar o detener, el botón pulsado se cambia por otro: el foco se queda en la fila.
+  useEffect(() => {
+    if (acted.current && document.activeElement === document.body) row.current?.focus();
+  }, [status.key, status.action]);
+
   const doInstall = async () => {
+    acted.current = true;
     setError(null);
     try {
       await install(id);
@@ -82,6 +90,7 @@ export function EngineRow({ engine, keysOn, keySaved, onStart, onLogs }) {
           danger: true,
         }));
       if (!accepted) return;
+      acted.current = true;
       setStopping(true);
       await api.stopEngine(id);
       toast.ok(t("engines.stopped", { engine: name }));
@@ -129,7 +138,7 @@ export function EngineRow({ engine, keysOn, keySaved, onStart, onLogs }) {
   };
 
   return (
-    <li className="flex flex-col gap-3 px-5 py-4">
+    <li ref={row} tabIndex={-1} aria-label={name} className="flex flex-col gap-3 px-5 py-4 focus-visible:-outline-offset-2">
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
         <div className="min-w-0 flex-1 basis-64">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">

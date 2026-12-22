@@ -8,10 +8,10 @@ export const es = {
   preset: {
     name: {
       quality: "Sin comprimir",
-      balanced: "Equilibrada",
-      compressed: "Comprimida",
-      aggressive: "Muy comprimida",
-      extreme: "Al máximo y en la RAM",
+      balanced: "Ligera",
+      compressed: "Media",
+      aggressive: "Fuerte",
+      extreme: "Extrema",
     },
     desc: {
       quality: "La máxima precisión. Es la que más memoria ocupa.",
@@ -70,7 +70,7 @@ export const es = {
     expertsHelp: "InferBench lo hace solo cuando no caben enteros en la gráfica. Afecta a los modelos MoE.",
     whatIsMoe: "Qué es un modelo de expertos",
     summaryContext: "{tokens} tokens de conversación",
-    summaryKv: "compresión {level}",
+    summaryKv: "conversación: {level}",
     summaryNoExperts: "sin repartir expertos",
     reset: "Volver a lo normal",
   },
@@ -106,6 +106,7 @@ export const es = {
     noFile: "Nadie lo ha publicado en el formato que usa llama.cpp. Mira en «Motores» si puedes usarlo con otro.",
     needs: "Necesita {need} de memoria.",
     has: "Tu gráfica tiene {vram}",
+    hasUsable: "De los {vram} de tu gráfica puede usar unos {usable}; el resto es para la pantalla",
     noGpu: "Necesita {need} de memoria. Tu equipo no tiene una gráfica compatible y usará la RAM ({ram}).",
     short: "Entre la gráfica y la RAM tu equipo suma {total}: faltan unos {missing}.",
     alternatives: "Parecidos que van fluidos",
@@ -113,7 +114,7 @@ export const es = {
   plan: {
     title: "Configuración recomendada",
     lead: "La mejor calidad que tu equipo mueve bien.",
-    leadSlow: "La mejor calidad que tu equipo puede ejecutar, aunque no irá fluida.",
+    leadSlow: "La que más deja en la gráfica sin perder mucha calidad, aunque no irá fluida.",
     opens: "«Medir rendimiento» y «Usar este modelo» abren esta versión.",
     loading: "Buscando la mejor configuración para tu equipo…",
     version: "Versión",
@@ -282,10 +283,10 @@ export const en = {
   preset: {
     name: {
       quality: "Uncompressed",
-      balanced: "Balanced",
-      compressed: "Compressed",
-      aggressive: "Very compressed",
-      extreme: "Maximum, kept in RAM",
+      balanced: "Light",
+      compressed: "Medium",
+      aggressive: "Strong",
+      extreme: "Extreme",
     },
     desc: {
       quality: "Full precision. Takes the most memory.",
@@ -344,7 +345,7 @@ export const en = {
     expertsHelp: "InferBench does this on its own when they don't fully fit in the graphics card. Affects MoE models.",
     whatIsMoe: "What a mixture of experts is",
     summaryContext: "{tokens} conversation tokens",
-    summaryKv: "{level} compression",
+    summaryKv: "conversation: {level}",
     summaryNoExperts: "experts not split",
     reset: "Back to normal",
   },
@@ -380,6 +381,7 @@ export const en = {
     noFile: "Nobody has published it in the format llama.cpp uses. Check “Engines” to see if another one can run it.",
     needs: "It needs {need} of memory.",
     has: "Your graphics card has {vram}",
+    hasUsable: "Of your graphics card's {vram}, it can use about {usable}; the rest is for the screen",
     noGpu: "It needs {need} of memory. Your computer has no compatible graphics card and will use RAM ({ram}).",
     short: "Graphics card and RAM together, your computer has {total}: about {missing} short.",
     alternatives: "Similar ones that run smoothly",
@@ -387,7 +389,7 @@ export const en = {
   plan: {
     title: "Recommended setup",
     lead: "The best quality your computer handles well.",
-    leadSlow: "The best quality your computer can run, although it won't be smooth.",
+    leadSlow: "The one that keeps the most in the graphics card without losing much quality, although it won't be smooth.",
     opens: "“Measure performance” and “Use this model” open this version.",
     loading: "Looking for the best setup for your computer…",
     version: "Version",

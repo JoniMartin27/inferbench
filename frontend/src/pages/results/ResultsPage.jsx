@@ -15,7 +15,7 @@ import {
 import { parseRun } from "../../lib/runs.js";
 import { useDraft } from "../../state/prefs.jsx";
 import { useHistory } from "../../state/queries.js";
-import { Button, Callout, EmptyState, Page, QueryState } from "../../ui/index.js";
+import { Button, Callout, EmptyState, Page, QueryState, useStickyBar } from "../../ui/index.js";
 import { Filters } from "./Filters.jsx";
 import { ExportButtons, useRemoveRuns } from "./runActions.jsx";
 import { RunsTable } from "./RunsTable.jsx";
@@ -56,6 +56,7 @@ function useFilters() {
 function SelectionBar({ ids, onClear, onRemove }) {
   const t = useT();
   const [busy, setBusy] = useState(false);
+  const bar = useStickyBar();
   const remove = async () => {
     setBusy(true);
     await onRemove();
@@ -63,6 +64,7 @@ function SelectionBar({ ids, onClear, onRemove }) {
   };
   return (
     <div
+      ref={bar}
       role="group"
       aria-label={t("results.bar.label")}
       className="sticky bottom-4 z-10 flex flex-wrap items-center gap-x-6 gap-y-3 rounded-2xl border border-control bg-surface px-5 py-3 shadow-xl"

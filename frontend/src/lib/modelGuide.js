@@ -201,7 +201,7 @@ export function alternativesTo(model, rows, limit = 3) {
     .slice(0, limit);
 }
 
-export const totalMemory = (hardware) => (hardware ? hardware.primary_vram_gb + hardware.ram_gb : null);
+export const totalMemory = (hardware) => (hardware ? (hardware.usable_vram_gb ?? hardware.primary_vram_gb) + hardware.ram_gb : null);
 
 // Licencias que el propio nombre dice que excluyen el uso comercial.
 export const isNonCommercial = (license = "") => /(^|-)nc(-|$)|research/i.test(license);

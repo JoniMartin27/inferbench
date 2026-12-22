@@ -8,3 +8,4 @@ export * from "./Overlay.jsx";
 export * from "./Term.jsx";
 export * from "./Tooltip.jsx";
 export { cx } from "./cx.js";
+export { useStickyBar } from "./useStickyBar.js";

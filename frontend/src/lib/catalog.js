@@ -180,9 +180,17 @@ export function groupByVerdict(rows) {
 
 // Los que se proponen para empezar: los mayores que van fluidos, algún MoE y, si con eso no
 // basta, los que van lentos.
-export function pickRecommended(recommendations) {
+// `rows` (de useCatalog) manda: un modelo que solo va fluido apretando la conversación saldría
+// aquí «va fluido» y «va lento» en la lista de abajo, con la misma versión.
+export function pickRecommended(recommendations, rows) {
+  const listed = new Map((rows ?? []).map((r) => [r.model.id, r.status]));
   const usable = (recommendations ?? []).filter(
-    (r) => !isImageModel(r.model) && modelAvailableOn(r.model, r.config.engine),
+    ({ model, config }) =>
+      !isImageModel(model) &&
+      modelAvailableOn(model, config.engine) &&
+      (config.quant !== DEFAULT_COMPAT.quant ||
+        !listed.has(model.id) ||
+        verdictRank(listed.get(model.id)) <= verdictRank(config.status)),
   );
   const take = (status, n) => usable.filter((r) => r.config.status === status).slice(0, n);
   const good = [...take("ok", 4), ...take("moe", 2)];

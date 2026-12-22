@@ -22,6 +22,7 @@ function Item({ icon: Icon = Loader2, title, detail, progress, to, seeLabel, act
     try {
       await action.run();
       if (action.done) toast.ok(action.done);
+      document.querySelector("main")?.focus(); // esta fila desaparece
     } catch (e) {
       toast.error(e);
     } finally {

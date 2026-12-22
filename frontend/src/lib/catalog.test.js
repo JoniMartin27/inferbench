@@ -119,4 +119,8 @@ test("se proponen los que van fluidos y algún MoE, solo si están publicados", 
   assert.deepEqual(pickRecommended(list).map((r) => r.model.id), ["a", "b", "c", "d", "moe"]);
   assert.deepEqual(pickRecommended([rec("lento", "partial")]).map((r) => r.model.id), ["lento"]);
   assert.deepEqual(pickRecommended(undefined), []);
+  // Con la misma versión manda el veredicto de la lista: no puede salir fluido aquí y lento abajo.
+  const tight = { ...rec("a", "ok"), config: { engine: "llamacpp", status: "ok", quant: "Q4_K_M" } };
+  assert.deepEqual(pickRecommended([tight], [{ model: tight.model, status: "partial" }]), []);
+  assert.equal(pickRecommended([tight], [{ model: tight.model, status: "ok" }]).length, 1);
 });

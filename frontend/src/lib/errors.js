@@ -13,7 +13,7 @@ const KNOWN_DETAILS = [
 ];
 
 export function isNetworkError(err) {
-  return /failed to fetch|networkerror|load failed/i.test(err?.message || String(err || ""));
+  return /failed to fetch|network ?error|load failed/i.test(err?.message || String(err || ""));
 }
 
 // Código HTTP de un error de `request()`, o null si ni siquiera hubo respuesta.

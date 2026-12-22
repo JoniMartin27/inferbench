@@ -235,7 +235,8 @@ export const benchmark = {
       "reconnecting": "Lost connection to the backend. Reconnecting…",
       "recovered": "Reconnected to what was already running",
       "interrupted": "The backend closed before it finished",
-      "streamError": "Lost connection to the backend"
+      "streamError": "Lost connection to the backend",
+      "historyOff": "The run ended, but its result can't be recovered because the History module is disabled"
     },
     "bootstrap": {
       "downloadingBinary": "Downloading llama.cpp binary",
@@ -498,7 +499,8 @@ export const benchmark = {
       "reconnecting": "Se perdió la conexión con el backend. Reconectando…",
       "recovered": "Reenganchado a lo que ya estaba en marcha",
       "interrupted": "El backend se cerró antes de terminar",
-      "streamError": "Se perdió la conexión con el backend"
+      "streamError": "Se perdió la conexión con el backend",
+      "historyOff": "La ejecución terminó, pero no se puede recuperar el resultado porque el módulo Historial está apagado"
     },
     "bootstrap": {
       "downloadingBinary": "Descargando binario llama.cpp",

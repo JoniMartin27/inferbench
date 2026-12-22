@@ -31,6 +31,7 @@ export default function QualityView() {
   const [job, setJob] = useState(null);
   const [progreso, setProgreso] = useState(null);
   const esRef = useRef(null);
+  const montadaRef = useRef(true); // la cola del backend admite un solo oyente
 
   const cargar = useCallback(async () => {
     try {
@@ -47,6 +48,7 @@ export default function QualityView() {
   // avisa una sola vez: el cierre del servidor tras un `error` también dispara `onerror`.
   const seguir = useCallback(
     (nuevo) => {
+      if (!montadaRef.current) return;
       esRef.current?.close();
       setJob(nuevo);
       setProgreso((p) => p || { quant: null, chunk: 0 }); // al reconectar se conserva
@@ -88,6 +90,7 @@ export default function QualityView() {
 
   useEffect(() => {
     let vivo = true;
+    montadaRef.current = true;
     cargar();
     // La medida corre en el backend: al volver a la vista se retoma su progreso.
     api
@@ -98,6 +101,7 @@ export default function QualityView() {
       .catch(() => {}); // backend sin esta ruta: se empieza sin progreso
     return () => {
       vivo = false;
+      montadaRef.current = false;
       const es = esRef.current;
       esRef.current = null;
       es?.close();

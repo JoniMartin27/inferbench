@@ -58,10 +58,14 @@ export function useBenchmarkRun(epoch) {
   // Trae del historial el final de un run cuyo stream ya no existe.
   const loadFinished = useCallback(
     async (run) => {
-      const detail = await api.getHistory(run.run_id).catch(() => null);
+      let motivo = "benchmark.running.streamError";
+      const detail = await api.getHistory(run.run_id).catch((e) => {
+        if (httpStatus(e) === 503) motivo = "benchmark.running.historyOff";
+        return null;
+      });
       if (settledRef.current.has(run.run_id)) return;
       if (!detail) {
-        settle(run, { error: tRef.current("benchmark.running.streamError") });
+        settle(run, { error: tRef.current(motivo) });
         return;
       }
       setResults((rows) => detail.results.reduce((acc, r) => addResult(acc, run, r), rows));
@@ -243,7 +247,9 @@ export function useBenchmarkRun(epoch) {
   // Para el barrido en el BACKEND: cancela la cuantización en curso y descarta las demás.
   const stopSweep = useCallback(async () => {
     if (!sweepRef.current) return;
-    setSweep(await api.stopSweep(sweepRef.current));
+    const id = sweepRef.current;
+    const estado = await api.stopSweep(id);
+    if (sweepRef.current === id) setSweep(estado); // si ya ha acabado, no se resucita
     log("warn", tRef.current("benchmark.sweep.cancelled"));
   }, [log]);
 

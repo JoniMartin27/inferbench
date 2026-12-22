@@ -76,7 +76,7 @@ export function LossOutcome() {
     );
   }
   return (
-    <Callout tone={outcome === "done" ? "ok" : "neutral"} live>
+    <Callout tone={{ done: "ok", lost: "warn" }[outcome] ?? "neutral"} live>
       {t(`compression.outcome.${outcome}`, { model })}
     </Callout>
   );

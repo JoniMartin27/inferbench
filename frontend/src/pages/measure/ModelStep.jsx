@@ -8,7 +8,7 @@ import { ENGINES } from "../../lib/domain.js";
 import { formatGb, formatParams } from "../../lib/format.js";
 import { pickModel } from "../../lib/measureForm.js";
 import { useHardware } from "../../state/queries.js";
-import { Button, Callout, Card, Field, Loading, Meta, Section, TextInput } from "../../ui/index.js";
+import { Button, Callout, Card, Field, Loading, Meta, PasswordInput, Section, TextInput } from "../../ui/index.js";
 
 function LocalFile({ measure }) {
   const { t, lang } = useI18n();
@@ -71,15 +71,25 @@ function CatalogModel({ measure }) {
 
 function CloudModel({ measure }) {
   const t = useT();
-  const { form, patch, engine } = measure;
+  const { form, patch, engine, keys, typedKey, setTypedKey } = measure;
   const name = engine?.meta.name ?? form.engine;
+  const saved = !!keys?.[form.engine];
   return (
-    <Field
-      label={t("measure.model.cloudLabel", { engine: name })}
-      help={t("measure.model.cloudHelp", { example: ENGINES[form.engine].modelExample })}
-    >
-      <TextInput mono value={form.customModel} onChange={(customModel) => patch({ customModel })} />
-    </Field>
+    <>
+      <Field
+        label={t("measure.model.cloudLabel", { engine: name })}
+        help={t("measure.model.cloudHelp", { example: ENGINES[form.engine].modelExample })}
+      >
+        <TextInput mono value={form.customModel} onChange={(customModel) => patch({ customModel })} />
+      </Field>
+      <Field
+        optional={saved}
+        label={t("measure.model.keyLabel", { engine: name })}
+        help={t(saved ? "measure.model.keySaved" : "measure.model.keyHelp")}
+      >
+        <PasswordInput value={typedKey} onChange={setTypedKey} autoComplete="off" spellCheck={false} />
+      </Field>
+    </>
   );
 }
 

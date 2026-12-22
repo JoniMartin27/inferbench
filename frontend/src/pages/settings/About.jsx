@@ -1,3 +1,4 @@
+import { API_BASE } from "../../api/client.js";
 import { useI18n } from "../../i18n/index.jsx";
 import { NO_DATA } from "../../lib/format.js";
 import { useConnection, useDocker } from "../../state/connection.jsx";
@@ -31,6 +32,7 @@ export function About() {
           items={[
             { label: t("settings.about.appVersion"), value: version },
             { label: t("settings.about.backendVersion"), value: backend ?? NO_DATA },
+            { label: t("settings.about.address"), value: <Mono>{API_BASE || window.location.origin}</Mono> },
             {
               label: t("settings.about.docker"),
               value: !docker

@@ -18,7 +18,7 @@ import { api } from "../../api/client.js";
 import { useI18n } from "../../i18n/index.jsx";
 import { isCloud } from "../../lib/domain.js";
 import { explainError, stopDependencies } from "../../lib/engineStart.js";
-import { engineStatus } from "../../lib/engineStatus.js";
+import { enginePort, engineStatus } from "../../lib/engineStatus.js";
 import { useBenchmark } from "../../state/benchmark.jsx";
 import { useInstalls } from "../../state/installs.jsx";
 import { useModules } from "../../state/modules.jsx";
@@ -44,6 +44,7 @@ export function EngineRow({ engine, keysOn, keySaved, onStart, onLogs }) {
   const { id, name } = engine.meta;
   const progress = installing[id] ?? null;
   const status = engineStatus(engine, { installing: progress, keySaved, keysOn });
+  const port = enginePort(engine);
   const hint = t(`engines.status.${status.key}.hint`);
   const usedByServe = status.action === "stop" && serve.status?.engine === id && serve.status.served;
   const label = (action) => t("engines.actionFor", { action: t(`engines.action.${action}`), engine: name });
@@ -139,6 +140,11 @@ export function EngineRow({ engine, keysOn, keySaved, onStart, onLogs }) {
           </div>
           <p className="mt-1 text-muted">{t(`domain.engine.desc.${id}`)}</p>
           {hint && <p className="mt-1 text-sm">{hint}</p>}
+          {port && (
+            <p className="mt-1 text-sm">
+              {t("engines.port")}: {port}
+            </p>
+          )}
           {id === "stablediffusion" && status.action === "use" && (
             <p className="mt-1 text-sm">{t("engines.imageNote")}</p>
           )}

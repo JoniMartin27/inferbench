@@ -25,6 +25,7 @@ import {
   speedLevel,
   stepStates,
   stepsFor,
+  summarize,
   versionRows,
 } from "./measureSummary.js";
 import {
@@ -179,6 +180,24 @@ test("lo que ya está en disco no se cuenta como descarga", () => {
   assert.equal(downloadGb(MODEL, ["Q8_0"], QUANTS, undefined), null);
 });
 
+test("la clave escrita para una prueba solo va en esa petición, y solo a la nube", () => {
+  const cloud = resolveForm({ ...FORM, engine: "openai", customModel: "gpt" });
+  assert.equal(launchPlan(cloud, " sk-1 ").body.api_key, "sk-1");
+  assert.equal("api_key" in launchPlan(cloud, "").body, false);
+  assert.equal("api_key" in launchPlan(resolveForm(FORM, { model: MODEL, quants: QUANTS }), "sk-1").body, false);
+});
+
+test("el contexto de la dirección llega a las opciones del motor", () => {
+  assert.equal(applyParams(EMPTY_MEASURE, { model: "m", context: "8192" }).options.contextLen, 8192);
+  assert.deepEqual(applyParams(EMPTY_MEASURE, { model: "m", context: "x" }).options, {});
+});
+
+test("una medida a 0 es que no se pudo tomar: no baja la media", () => {
+  const mean = summarize([result("a", "chat", 86, 0), result("a", "code", 0, 100)]);
+  assert.equal(mean.tps, 86);
+  assert.equal(mean.quality, 50);
+});
+
 test("motivos para no poder empezar", () => {
   const ready = engine("llamacpp", [native(true)]);
   const check = (form, ctx = {}) => {
@@ -197,6 +216,7 @@ test("motivos para no poder empezar", () => {
   assert.deepEqual(check({ ...FORM, engine: "ollama" }, { engine: engine("ollama", [native(false)]), model: { ...MODEL, ollama_tag: "l:1b" } }), ["engine"]);
   const cloud = { ...FORM, engine: "openai", customModel: "gpt" };
   assert.deepEqual(check(cloud, { engine: engine("openai", []), keys: { openai: false }, serveActive: true }), ["key"]);
+  assert.deepEqual(check(cloud, { engine: engine("openai", []), keys: { openai: false }, typedKey: "sk" }), []);
   assert.deepEqual(check(cloud, { engine: engine("openai", []), keys: undefined }), []);
   assert.deepEqual(check({ ...cloud, customModel: "" }, { engine: engine("openai", []) }), ["cloudModel"]);
   assert.deepEqual(check(FORM, { model: { ...MODEL, modality: "image" } }), ["imageModel"]);

@@ -49,7 +49,7 @@ function Outcome({ summary }) {
             <Button size="sm" to="/measure/live">
               {t("results.list.progress")}
             </Button>
-            <StopButton id={summary.id} />
+            <StopButton id={summary.id} inSweep={!!summary.sweepId} />
           </>
         )
       }

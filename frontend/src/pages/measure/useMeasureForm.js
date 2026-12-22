@@ -41,6 +41,9 @@ function useStableQuants(params) {
 
 export function useMeasureForm() {
   const [form, setForm] = useDraft("measure", EMPTY_MEASURE);
+  // Claves escritas para una sola prueba, por proveedor. Solo en memoria: nunca en un borrador.
+  const [typedKeys, setTypedKeys] = useState({});
+  const typedKey = typedKeys[form.engine] ?? "";
   const patch = useCallback((changes) => setForm((f) => ({ ...f, ...changes })), [setForm]);
 
   const { data: models } = useModels();
@@ -86,6 +89,7 @@ export function useMeasureForm() {
     quants,
     checking,
     keys,
+    typedKey,
     serveActive: serve.ready || serve.loading,
     busy: benchmark.busy,
     measuringLoss: !!quality.job,
@@ -106,6 +110,8 @@ export function useMeasureForm() {
     engine,
     engines,
     keys,
+    typedKey,
+    setTypedKey: (key) => setTypedKeys((all) => ({ ...all, [form.engine]: key })),
     versioned,
     quants,
     quantsError: quantsQuery.error,

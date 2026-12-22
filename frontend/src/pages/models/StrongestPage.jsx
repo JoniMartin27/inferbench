@@ -49,7 +49,7 @@ function ContextChooser({ text, onChange }) {
 }
 
 // La conclusión, antes que la tabla.
-function Headline({ rows, models }) {
+function Headline({ rows, models, context }) {
   const { t } = useI18n();
   const parts = [
     ["fast", biggestOf(rows, "top_full_gpu", models)],
@@ -75,7 +75,7 @@ function Headline({ rows, models }) {
               <div className="mt-3">
                 <Verdict status={top.entry.status} explain />
               </div>
-              <Button className="mt-4" to={measureLink({ model: top.entry.id, quant: top.entry.quant, compression: top.preset })}>
+              <Button className="mt-4" to={measureLink({ model: top.entry.id, quant: top.entry.quant, compression: top.preset, context })}>
                 {t("common.measure")}
                 <span className="sr-only">: {top.entry.name}</span>
               </Button>
@@ -89,7 +89,7 @@ function Headline({ rows, models }) {
   );
 }
 
-function Candidate({ label, entry, preset, models, showStatus }) {
+function Candidate({ label, entry, preset, models, context, showStatus }) {
   const { t, lang } = useI18n();
   const cap = contextCap(entry, models);
   const image = isImageEntry(entry, models);
@@ -112,7 +112,7 @@ function Candidate({ label, entry, preset, models, showStatus }) {
           </p>
           {showStatus && <Verdict status={entry.status} />}
           {cap && <p className="text-sm text-warn">{t("models.strongest.cap", { tokens: formatNumber(cap, lang) })}</p>}
-          <Button size="sm" className="mt-1" to={measureLink({ model: entry.id, quant: entry.quant, compression: preset })}>
+          <Button size="sm" className="mt-1" to={measureLink({ model: entry.id, quant: entry.quant, compression: preset, context })}>
             {t("models.versions.measure")}
             <span className="sr-only">
               {" "}
@@ -125,7 +125,7 @@ function Candidate({ label, entry, preset, models, showStatus }) {
   );
 }
 
-function Levels({ rows, models }) {
+function Levels({ rows, models, context }) {
   const { t } = useI18n();
   return (
     <Card as="ol" padded={false}>
@@ -135,8 +135,8 @@ function Levels({ rows, models }) {
             <h3 className="font-semibold">{t(`models.preset.name.${row.preset}`)}</h3>
             <p className="mt-1 text-sm text-muted">{t(`models.preset.desc.${row.preset}`)}</p>
           </div>
-          <Candidate label={t("models.strongest.fast")} entry={row.top_full_gpu} preset={row.preset} models={models} />
-          <Candidate label={t("models.strongest.any")} entry={row.top_runnable} preset={row.preset} models={models} showStatus />
+          <Candidate label={t("models.strongest.fast")} entry={row.top_full_gpu} preset={row.preset} models={models} context={context} />
+          <Candidate label={t("models.strongest.any")} entry={row.top_runnable} preset={row.preset} models={models} context={context} showStatus />
         </li>
       ))}
     </Card>
@@ -165,7 +165,7 @@ export default function StrongestPage() {
         {(rows) => (
           <>
             <Section title={t("models.strongest.result")}>
-              <Headline rows={rows} models={models} />
+              <Headline rows={rows} models={models} context={contextLen} />
             </Section>
             <Section
               title={t("models.strongest.levels")}
@@ -175,7 +175,7 @@ export default function StrongestPage() {
                 </>
               }
             >
-              <Levels rows={rows} models={models} />
+              <Levels rows={rows} models={models} context={contextLen} />
               <p className="max-w-prose text-sm text-muted">{t("models.strongest.floor")}</p>
             </Section>
           </>

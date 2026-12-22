@@ -82,7 +82,8 @@ export function useRemoveRuns() {
   };
 }
 
-export function StopButton({ id }) {
+// inSweep: es una versión de una comparación; las demás siguen.
+export function StopButton({ id, inSweep }) {
   const t = useT();
   const toast = useToast();
   const confirm = useConfirm();
@@ -91,7 +92,7 @@ export function StopButton({ id }) {
   const stop = async () => {
     const sure = await confirm({
       title: t("results.stop.title"),
-      body: t("results.stop.body"),
+      body: t(inSweep ? "results.stop.bodySweep" : "results.stop.body"),
       action: t("results.stop.confirm"),
       danger: true,
     });

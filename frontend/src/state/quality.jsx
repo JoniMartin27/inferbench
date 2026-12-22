@@ -17,7 +17,7 @@ export function QualityProvider({ children }) {
   const client = useQueryClient();
   // { id, model, quant, chunk, done, total } o null
   const [job, setJob] = useState(null);
-  const [last, setLast] = useState(null); // { model, outcome: "done"|"cancelled"|"error", error }
+  const [last, setLast] = useState(null); // { model, outcome: "done"|"cancelled"|"error"|"lost", error }
   const jobRef = useRef(null);
   const unsubRef = useRef(null);
   const startingRef = useRef(false);
@@ -41,14 +41,19 @@ export function QualityProvider({ children }) {
     (id, model) => {
       const mine = () => jobRef.current?.id === id;
       jobRef.current = { id, model };
+      let left = null; // versiones que faltan por medir
       setJob({ id, model, quant: null, chunk: null, done: 0, total: null });
       const listen = () => {
         unsubRef.current = subscribeQuality(id, async (evt) => {
           if (!mine()) return;
-          if (evt.type === "start") setJob((j) => j && { ...j, total: evt.total });
+          if (evt.type === "start") {
+            left = evt.total;
+            setJob((j) => j && { ...j, total: evt.total });
+          }
           else if (evt.type === "measuring") setJob((j) => j && { ...j, quant: evt.quant, chunk: null });
           else if (evt.type === "progress") setJob((j) => j && { ...j, quant: evt.quant, chunk: evt.chunk });
           else if (evt.type === "measured") {
+            if (left) left -= 1;
             setJob((j) => j && { ...j, done: j.done + 1 });
             client.invalidateQueries({ queryKey: ["quality", "results"] });
           } else if (evt.type === "done") finish(id, "done");
@@ -64,7 +69,8 @@ export function QualityProvider({ children }) {
                 listen();
                 return;
               }
-              if (active) finish(id, "done");
+              // Sin haber visto llegar todas las medidas no se puede decir que terminó.
+              if (active) finish(id, left === 0 ? "done" : "lost");
             }
           }
         });

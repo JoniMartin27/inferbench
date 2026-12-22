@@ -60,6 +60,13 @@ function FilesTable({ files, models }) {
                 <span className="block break-words text-sm text-muted" title={f.dir}>
                   {shortFolder(f.dir)}
                 </span>
+                {f.architecture && (
+                  <Meta className="text-sm">
+                    {t("models.local.arch", { name: f.architecture })}
+                    {f.n_layer && t("models.local.layers", { n: f.n_layer })}
+                    {f.is_moe && "MoE"}
+                  </Meta>
+                )}
                 {narrow && (
                   <Meta className="text-sm">
                     <QuantName quant={f.quant} />

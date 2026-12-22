@@ -74,7 +74,7 @@ function RunRow({ run, summary, name, inSweep, selected, onSelect }) {
             <Button size="sm" to="/measure/live">
               {t("results.list.progress")}
             </Button>
-            <StopButton id={run.id} />
+            <StopButton id={run.id} inSweep={!!run.sweepId} />
           </span>
         </Td>
       ) : (

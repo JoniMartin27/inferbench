@@ -9,6 +9,13 @@ const ENDED = { exited: "neutral", dead: "bad", created: "neutral" };
 
 const runtimeOf = (engine, name) => engine?.runtimes?.find((r) => r.runtime === name) ?? null;
 
+// Puerto en el que escucha, tal como lo dan Docker y el programa nativo: { "8080/tcp": [{ HostPort }] }.
+export function enginePort(engine) {
+  if (engine?.status?.state !== "running") return null;
+  const [first] = Object.values(engine.status.ports ?? {});
+  return (Array.isArray(first) ? first[0]?.HostPort : first) ?? null;
+}
+
 export const dockerReady = (engine) => !!runtimeOf(engine, "docker")?.ready;
 
 function dockerState(docker) {

@@ -139,7 +139,7 @@ export function LaunchSummary({ measure }) {
 
   const launch = async () => {
     setError(null);
-    const { body, quants } = launchPlan(resolved);
+    const { body, quants } = launchPlan(resolved, measure.typedKey);
     try {
       const started = quants ? await startSweep(body, quants) : await start(body);
       if (started) navigate("/measure/live");

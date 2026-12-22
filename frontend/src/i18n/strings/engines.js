@@ -1,4 +1,5 @@
 export const es = {
+  port: "Puerto",
   title: "Motores",
   lead: "Los programas que hacen funcionar los modelos. Normalmente no hace falta tocar nada aquí: al medir o usar un modelo, se preparan y arrancan solos.",
   imageNote: "No hay que arrancarlo: se prepara solo al crear una imagen.",
@@ -116,6 +117,7 @@ export const es = {
 };
 
 export const en = {
+  port: "Port",
   title: "Engines",
   lead: "The programs that run the models. You normally don't need to change anything here: when you measure or use a model, they set themselves up and start.",
   imageNote: "No need to start it: it sets itself up when you create an image.",

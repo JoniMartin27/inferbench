@@ -45,6 +45,7 @@ export const es = {
   outcome: {
     done: "Medida de {model} terminada. El resultado está más abajo.",
     cancelled: "Medida detenida. No se ha guardado nada nuevo.",
+    lost: "Se ha perdido la conexión con la medida de {model}. Si llegó a terminar, el resultado está más abajo; si no, vuelve a medir.",
     errorTitle: "No se ha podido medir {model}",
   },
   conclusion: {
@@ -147,6 +148,7 @@ export const en = {
   outcome: {
     done: "Finished measuring {model}. The result is below.",
     cancelled: "Measurement stopped. Nothing new has been saved.",
+    lost: "The connection to the {model} measurement was lost. If it finished, the result is below; if not, measure again.",
     errorTitle: "Couldn't measure {model}",
   },
   conclusion: {

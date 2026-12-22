@@ -79,6 +79,7 @@ export const es = {
   stop: {
     title: "¿Detener esta prueba?",
     body: "Se guardan las preguntas ya respondidas. El resto no se hace.",
+    bodySweep: "Se guardan las preguntas ya respondidas. Solo se detiene esta versión: la comparación sigue con las demás. Para detenerla entera, ve a «En curso».",
     confirm: "Detener prueba",
     done: "Prueba detenida",
   },
@@ -319,6 +320,7 @@ export const en = {
   stop: {
     title: "Stop this test?",
     body: "The questions already answered are kept. The rest won't be asked.",
+    bodySweep: "The questions already answered are kept. Only this version stops: the comparison goes on with the others. To stop it all, go to “In progress”.",
     confirm: "Stop test",
     done: "Test stopped",
   },

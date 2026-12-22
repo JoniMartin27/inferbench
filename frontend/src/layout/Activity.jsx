@@ -186,6 +186,7 @@ export function ActivityToasts() {
     if (!lastQuality || path.current === "/measure/compression") return;
     if (lastQuality.outcome === "cancelled") toast.ok(t("shell.activity.qualityStopped"));
     else if (lastQuality.outcome === "error") toast.error(new Error(lastQuality.error || ""));
+    else if (lastQuality.outcome === "lost") toast.error(t("compression.outcome.lost", { model: lastQuality.model }));
     else {
       toast.ok(t("shell.activity.qualityFinished", { model: lastQuality.model }), {
         action: { label: t("shell.activity.seeResult"), to: "/measure/compression" },

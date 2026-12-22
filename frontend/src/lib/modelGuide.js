@@ -108,13 +108,14 @@ export function planFor({ model, safe, best, versions }) {
 }
 
 // Dirección de Medir con una configuración puesta.
-export function measureLink({ model, quant, engine, compression, local }) {
+export function measureLink({ model, quant, engine, compression, context, local }) {
   const params = new URLSearchParams();
   if (model) params.set("model", model);
   if (local) params.set("local", local);
   if (quant && quant !== "none") params.set("quant", quant);
   if (engine && engine !== "llamacpp") params.set("engine", engine);
   if (compression) params.set("compression", compression);
+  if (context) params.set("context", context);
   return `/measure?${params}`;
 }
 

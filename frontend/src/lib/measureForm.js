@@ -117,10 +117,13 @@ export function resolveForm(form, { model, quants, optimal, localFile } = {}) {
   return out;
 }
 
-// { quants, body }: `quants` es null en una prueba suelta.
-export function launchPlan(resolved) {
+// { quants, body }: `quants` es null en una prueba suelta. typedKey: clave de la nube escrita para
+// esta prueba; el backend no la guarda (SECRETOS en core/benchmark.py).
+export function launchPlan(resolved, typedKey) {
   if (isComparing(resolved)) return { quants: resolved.compareQuants, body: buildSweepBase(resolved) };
-  return { quants: null, body: buildRunBody(resolved) };
+  const body = buildRunBody(resolved);
+  if (isCloud(resolved.engine) && typedKey?.trim()) body.api_key = typedKey.trim();
+  return { quants: null, body };
 }
 
 // --- Cambios --------------------------------------------------------------------------------
@@ -140,12 +143,12 @@ export function pickModel(form, { model = null, local = null }) {
 const engineCanMeasure = (id) => !!ENGINES[id] && ENGINES[id].benchmark !== false;
 
 /*
-  Parámetros de la dirección: model, quant, engine, compression, local, versions. Sin `engine`
+  Parámetros de la dirección: model, quant, engine, compression, context, local, versions. Sin `engine`
   se usa llama.cpp: es con el que se calculó el veredicto de la página de la que se viene.
 */
 export function applyParams(form, params) {
   let next = form;
-  const { model, local, quant, engine, compression, versions } = params;
+  const { model, local, quant, engine, compression, context, versions } = params;
   if (engineCanMeasure(engine)) next = changeEngine(next, engine);
   else if (model || local) next = changeEngine(next, "llamacpp");
   if (local) {
@@ -158,6 +161,7 @@ export function applyParams(form, params) {
   }
   if (quant) next = { ...next, quant, quantPicked: true, compare: false };
   if (COMPRESSIONS.includes(compression)) next = { ...next, compression };
+  if (Number(context) > 0) next = { ...next, options: { ...next.options, contextLen: Number(context) } };
   const list = (versions ?? "").split(",").filter(Boolean);
   if (list.length > 1) next = { ...next, compare: true, compareQuants: list };
   return next;
@@ -242,10 +246,11 @@ export function samplingError(key, value) {
 /*
   Motivos por los que no se puede empezar, en el orden en que conviene resolverlos. Cada uno es
   una clave de measure.missing.*
-  ctx: { resolved, model, unknownModel, engine, quants, checking, keys, serveActive, busy, measuringLoss }
+  ctx: { resolved, model, unknownModel, engine, quants, checking, keys, typedKey, serveActive, busy,
+         measuringLoss }
 */
 export function blockers(form, ctx) {
-  const { resolved, model, unknownModel, engine, quants, checking, keys, serveActive, busy, measuringLoss } = ctx;
+  const { resolved, model, unknownModel, engine, quants, checking, keys, typedKey, serveActive, busy, measuringLoss } = ctx;
   const cloud = isCloud(form.engine);
   const pending = missing(resolved);
   const has = (id) => pending.includes(id);
@@ -257,7 +262,7 @@ export function blockers(form, ctx) {
     lacksSource(form, model) && "source",
     !engineUsable(engine) && "engine",
     // Con el módulo de claves apagado no se sabe si hay: no se bloquea.
-    cloud && keys && !keys[form.engine] && "key",
+    cloud && keys && !keys[form.engine] && !typedKey?.trim() && "key",
     choosesVersion(form) && !!quants && !quants.some(runs) && "noFit",
     has("versions") && "versions",
     has("prompts") && "prompts",

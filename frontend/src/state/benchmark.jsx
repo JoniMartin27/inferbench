@@ -234,7 +234,8 @@ function useBenchmarkController() {
     setProgress(INITIAL_PROGRESS);
     setFailures([]);
     setSubstitutions({});
-    setConfig(body);
+    const { api_key: _, ...shown } = body; // la clave no se queda en el estado
+    setConfig(shown);
     setLast(null);
     settledRef.current = new Set();
     failedRef.current = false;

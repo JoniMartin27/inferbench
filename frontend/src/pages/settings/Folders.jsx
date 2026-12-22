@@ -84,7 +84,7 @@ export function Folders() {
 
   return (
     <QueryState query={dirs}>
-      {({ known, extra }) => (
+      {({ known, extra, extra_dirs_file: file }) => (
         <>
           <Section title={t("settings.folders.title")} description={t("settings.folders.description")}>
             <form ref={form} onSubmit={add} className="flex max-w-2xl flex-col gap-3">
@@ -123,6 +123,11 @@ export function Folders() {
               </Card>
             ) : (
               <p className="text-muted">{t("settings.folders.none")}</p>
+            )}
+            {file && (
+              <p className="break-words text-sm text-muted">
+                {t("settings.folders.savedIn")} <Mono>{file}</Mono>
+              </p>
             )}
           </Section>
           <Section title={t("settings.folders.known")} description={t("settings.folders.knownDesc")}>

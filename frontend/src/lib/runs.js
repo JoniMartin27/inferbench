@@ -32,10 +32,13 @@ export function goodResults(results) {
   return (results || []).filter((r) => !r.error);
 }
 
+// Estas medidas valen 0 cuando no se pudieron tomar.
+const ZERO_IS_MISSING = new Set(["tps", "ttft_ms", "prefill_tps"]);
+
 function values(results, key) {
   return goodResults(results)
     .map((r) => r[key])
-    .filter((v) => typeof v === "number");
+    .filter((v) => typeof v === "number" && (v > 0 || !ZERO_IS_MISSING.has(key)));
 }
 
 // null si no hay ningún resultado bueno: un 0 parecería una medida.

@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 
-import { installEngine } from "../api.js";
+import { installEngine } from "../api/streams.js";
 
 async function conStream(eventos, fn) {
   const server = http.createServer((_req, res) => {

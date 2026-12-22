@@ -1,0 +1,141 @@
+@import "@fontsource-variable/instrument-sans/wght.css";
+@import "@fontsource-variable/geist-mono/wght.css";
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+  Tokens de color. Son la ÚNICA fuente: los componentes usan las clases de Tailwind que
+  apuntan aquí (bg-surface, text-muted…), nunca un color suelto.
+  `styles/tokens.test.js` calcula el contraste de cada pareja en los dos temas: si cambias
+  un valor y baja de lo que exige WCAG 2.2 AA, el test falla.
+*/
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #12100e;
+  --surface: #1b1815;
+  --surface-2: #26221e;
+  --line: #3a342e;
+  --control: #8a7e72;
+  --text: #f3eee7;
+  --muted: #b9aea2;
+  --accent: #ff7a1a;
+  --accent-hover: #ff9142;
+  --on-accent: #231003;
+  --accent-text: #ffa35c;
+  --accent-soft: #3a2110;
+  --ok: #8fd06b;
+  --ok-soft: #1f2d18;
+  --warn: #ffc04d;
+  --warn-soft: #35270d;
+  --bad: #ff958b;
+  --bad-soft: #3d1c19;
+  --focus: #ffd27a;
+  --overlay: rgb(8 6 5 / 0.72);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f5f4f2;
+  --surface: #ffffff;
+  --surface-2: #eeecea;
+  --line: #dcd8d3;
+  --control: #82786d;
+  --text: #1d1916;
+  --muted: #5c534b;
+  --accent: #ff7a1a;
+  --accent-hover: #ff9142;
+  --on-accent: #231003;
+  --accent-text: #a83c00;
+  --accent-soft: #ffe9d9;
+  --ok: #2c6e1d;
+  --ok-soft: #e4f2dd;
+  --warn: #7d4e00;
+  --warn-soft: #fcefd2;
+  --bad: #ab231b;
+  --bad-soft: #fce6e3;
+  --focus: #a83c00;
+  --overlay: rgb(29 25 22 / 0.5);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-bg font-sans text-base text-fg antialiased;
+  }
+
+  /* Un solo indicador de foco, igual en toda la app y visible en los dos temas. */
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  /* El foco se lleva al título al cambiar de página para el lector de pantalla: no es un
+     control, así que no se pinta. */
+  h1:focus-visible,
+  main:focus-visible {
+    outline: none;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  ::selection {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+}
+
+@layer utilities {
+  /* Cifras alineadas en tablas y métricas. */
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@keyframes slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(350%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

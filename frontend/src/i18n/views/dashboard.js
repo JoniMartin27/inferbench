@@ -80,7 +80,7 @@ export const dashboard = {
       "measuredRef": "reference quant"
     },
     "toast": {
-      "loadError": "Could not load dashboard data"
+      "loadError": "Some dashboard data could not be loaded"
     }
   },
   es: {
@@ -163,7 +163,7 @@ export const dashboard = {
       "measuredRef": "cuantización de referencia"
     },
     "toast": {
-      "loadError": "No se pudieron cargar los datos del dashboard"
+      "loadError": "No se pudieron cargar algunos datos del dashboard"
     }
   },
 };

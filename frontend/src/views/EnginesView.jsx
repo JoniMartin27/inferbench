@@ -18,7 +18,8 @@ export default function EnginesView({ dockerDown }) {
   const t = useT();
   const [engines, setEngines] = useState([]);
   const [busy, setBusy] = useState({});
-  const [error, setError] = useState(null);
+  const [error, setError] = useState(null); // fallo de una acción (instalar, arrancar, parar)
+  const [listError, setListError] = useState(null); // fallo del sondeo; se va al recuperarse
   const [forms, setForms] = useState({});
   const [installing, setInstalling] = useState({}); // id → progress
   const [loading, setLoading] = useState(true);
@@ -27,8 +28,11 @@ export default function EnginesView({ dockerDown }) {
   const refresh = () =>
     api
       .listEngines()
-      .then(setEngines)
-      .catch((e) => setError(humanizeError(e, t("engines.toast.listError"))))
+      .then((list) => {
+        setEngines(list);
+        setListError(null);
+      })
+      .catch((e) => setListError(humanizeError(e, t, t("engines.toast.listError"))))
       .finally(() => setLoading(false));
   useEffect(() => {
     refresh();
@@ -76,8 +80,8 @@ export default function EnginesView({ dockerDown }) {
         } finally {
           delete installAbortRef.current[id];
         }
-        setInstalling((s) => ({ ...s, [id]: null }));
         await refresh();
+        setInstalling((s) => ({ ...s, [id]: null }));
       }
 
       const body = {
@@ -94,7 +98,7 @@ export default function EnginesView({ dockerDown }) {
       await api.startEngine(id, body);
       await refresh();
     } catch (e) {
-      if (e.name !== "AbortError") setError(humanizeError(e)); // abort = vista desmontada, no error
+      if (e.name !== "AbortError") setError(humanizeError(e, t)); // abort = vista desmontada, no error
       setInstalling((s) => ({ ...s, [id]: null }));
     } finally {
       setBusy((b) => ({ ...b, [id]: false }));
@@ -107,7 +111,7 @@ export default function EnginesView({ dockerDown }) {
       await api.stopEngine(id);
       await refresh();
     } catch (e) {
-      setError(humanizeError(e));
+      setError(humanizeError(e, t));
     } finally {
       setBusy((b) => ({ ...b, [id]: false }));
     }
@@ -138,9 +142,12 @@ export default function EnginesView({ dockerDown }) {
             {t("engines.banner.bodyAfter")}
           </p>
         </div>
-        {error && (
-          <div className="rounded border border-rose-700/40 bg-rose-950/40 p-3 text-sm text-rose-200">
-            {error}
+        {(error || listError) && (
+          <div
+            role="alert"
+            className="break-words rounded border border-rose-700/40 bg-rose-950/40 p-3 text-sm text-rose-200"
+          >
+            {error || listError}
           </div>
         )}
         {loading && (
@@ -150,7 +157,7 @@ export default function EnginesView({ dockerDown }) {
             ))}
           </div>
         )}
-        {!loading && engines.length === 0 && !error && (
+        {!loading && engines.length === 0 && !listError && (
           <Empty
             icon={Server}
             title={t("engines.empty.title")}
@@ -168,7 +175,8 @@ export default function EnginesView({ dockerDown }) {
                 onStart={() => start(e.meta.id)}
                 onStop={() => stop(e.meta.id)}
                 busy={!!busy[e.meta.id]}
-                installProgress={installing[e.meta.id]}
+                // `e.installing`: la descarga sigue en el backend aunque se saliera de la vista.
+                installProgress={installing[e.meta.id] || e.installing}
               />
             ))}
           </div>
@@ -299,10 +307,10 @@ function EngineCard({ engine, form, onForm, onStart, onStop, busy, installProgre
             {!isRunning ? (
               <Button
                 onClick={onStart}
-                disabled={busy || dockerUnready}
+                disabled={busy || !!installProgress || dockerUnready}
                 title={dockerUnready ? t("engines.actions.dockerUnavailable") : ""}
               >
-                {busy ? (
+                {busy || installProgress ? (
                   <Spinner />
                 ) : nativeNeedsInstall ? (
                   <Download size={14} />
@@ -340,7 +348,7 @@ function InstallProgress({ evt }) {
           {phase === "ready" && t("engines.install.ready")}
           {phase === "done" && t("engines.install.done")}
           {phase === "error" && t("engines.install.error", { message: evt.message })}
-          {phase === "starting" && t("engines.install.starting")}
+          {(phase === "starting" || phase === "…") && t("engines.install.starting")}
         </span>
         {pct != null && <span className="text-xs text-slate-400">{pct}%</span>}
       </div>

@@ -29,6 +29,7 @@ from api.keys import router as keys_router
 from api.models import router as models_router
 from api.optimize import router as optimize_router
 from api.serve import router as serve_router
+from api.system import router as system_router
 from core import serve as serve_core
 
 
@@ -70,8 +71,8 @@ MODULES: tuple[Module, ...] = (
         id="system",
         title="System",
         description="Health check, hardware detection and this control panel.",
-        routers=(hardware_router,),
-        prefixes=("/api/health", "/api/hardware", "/api/modules"),
+        routers=(hardware_router, system_router),
+        prefixes=("/api/health", "/api/hardware", "/api/modules", "/api/system"),
         core=True,
     ),
     Module(

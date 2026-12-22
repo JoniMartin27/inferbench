@@ -17,11 +17,7 @@ export const history = {
       },
       deleteTitle: "Delete",
       deleteAriaLabel: "Delete run",
-      status: {
-        done: "done",
-        error: "error",
-        running: "running",
-      },
+      stop: "Stop",
     },
     detail: {
       placeholder: 'Select a run to see details, or check several and press "Compare".',
@@ -78,6 +74,7 @@ export const history = {
       loadError: "Could not load the history",
       deleteSuccess: "Run deleted",
       deleteError: "Could not delete the run",
+      stopError: "Could not stop the run",
       compareError: "Could not compare the runs",
     },
     export: {
@@ -106,11 +103,7 @@ export const history = {
       },
       deleteTitle: "Eliminar",
       deleteAriaLabel: "Eliminar run",
-      status: {
-        done: "completado",
-        error: "error",
-        running: "en curso",
-      },
+      stop: "Detener",
     },
     detail: {
       placeholder: 'Selecciona un run para ver detalle, o marca varios y pulsa "Comparar".',
@@ -167,6 +160,7 @@ export const history = {
       loadError: "No se pudo cargar el historial",
       deleteSuccess: "Run eliminada",
       deleteError: "No se pudo eliminar la run",
+      stopError: "No se pudo detener la run",
       compareError: "No se pudo comparar las runs",
     },
     export: {

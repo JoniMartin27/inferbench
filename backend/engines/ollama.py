@@ -10,6 +10,9 @@ from .base import Engine, EngineMeta, ProgressCb, StartRequest
 
 
 class OllamaEngine(Engine):
+    docker_cache_dir = "/root/.ollama"
+    docker_cache_name = "docker-ollama"
+
     def __init__(self) -> None:
         super().__init__(
             EngineMeta(

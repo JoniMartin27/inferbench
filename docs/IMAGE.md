@@ -209,4 +209,4 @@ FLUX-schnell sí están diseñados para pocos steps.
 - [README — sección Generación de imagen](../README.md#generación-de-imagen)
 - [docs/MCP.md](MCP.md) — tools del servidor MCP, incluida `generate_image`
 - [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) — el motor de difusión
-- [CLAUDE.md](../CLAUDE.md) — convenciones de desarrollo
+- [AGENTS.md](../AGENTS.md) — convenciones de desarrollo

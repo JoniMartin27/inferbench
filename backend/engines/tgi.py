@@ -8,6 +8,8 @@ from .base import Engine, EngineMeta, StartRequest
 
 
 class TgiEngine(Engine):
+    docker_cache_dir = "/data"  # HF_HOME de su imagen
+
     def __init__(self) -> None:
         super().__init__(
             EngineMeta(

@@ -3,7 +3,14 @@ import { app, BrowserWindow, dialog, shell } from "electron";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import {
+  classifyBackend,
+  isAppUrl,
+  isOtherVersion,
+  isWebUrl,
+  pendingWork,
+} from "./lib/backend.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const isDev = !app.isPackaged;
@@ -20,6 +27,11 @@ app.setPath("sessionData", app.getPath("userData"));
 // Vive bajo electron/ porque `build/` es buildResources y no entra en el paquete. En
 // Windows el .ico ya va incrustado en el exe; esto cubre la ventana en dev y en Linux.
 const WINDOW_ICON = path.join(__dirname, "icon-256.png");
+
+const BACKEND_URL = "http://127.0.0.1:7777";
+const APP_URL = isDev
+  ? "http://localhost:5173"
+  : pathToFileURL(path.join(__dirname, "..", "dist", "index.html")).href;
 
 let backendProcess = null;
 let backendLogStream = null;
@@ -40,34 +52,77 @@ function backendLogPath() {
  * escuchando. Si arrancásemos otro a ciegas, el nuevo moriría con un error de bind que el
  * usuario no ve. Reusar el que ya está es lo correcto y además hace el arranque instantáneo.
  */
-async function healthyBackendAlreadyRunning() {
+async function probeBackend(timeoutMs = 1500) {
   try {
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 1500);
-    const resp = await fetch("http://127.0.0.1:7777/api/health", { signal: ctrl.signal });
-    clearTimeout(t);
-    if (!resp.ok) return false;
-    // Comprobamos que sea NUESTRO backend y no otra cosa ocupando el puerto.
-    const body = await resp.json();
-    return body?.status === "ok" && typeof body?.version === "string";
-  } catch {
-    return false;
+    const resp = await fetch(`${BACKEND_URL}/api/health`, {
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const body = await resp.json().catch(() => null);
+    return classifyBackend({ ok: resp.ok, body });
+  } catch (error) {
+    return classifyBackend({ error });
   }
 }
 
-async function startBackendSidecar() {
-  if (isDev) return; // En dev el usuario lanza uvicorn manualmente
+/** Lo que hay en el puerto, dando margen a un backend ocupado que tarda en contestar. */
+async function whoHasThePort() {
+  let found = await probeBackend();
+  for (let i = 0; i < 4 && found.kind === "unresponsive"; i++) found = await probeBackend(3000);
+  return found;
+}
 
-  if (await healthyBackendAlreadyRunning()) {
-    backendLogStream = fs.createWriteStream(backendLogPath(), { flags: "a" });
-    backendLogStream.write(
-      `\n=== ${new Date().toISOString()} · ya había un backend sano en :7777, lo reuso ===\n`
+let _avisadoVersion = false;
+let _avisadoPuerto = false;
+
+async function startBackendSidecar() {
+  if (isDev || _cerrando || backendProcess) return; // En dev el usuario lanza uvicorn a mano
+
+  const found = await whoHasThePort();
+  if (_cerrando || backendProcess) return;
+
+  if (found.kind === "ours") {
+    fs.appendFileSync(
+      backendLogPath(),
+      `\n=== ${new Date().toISOString()} · ya había un backend ${found.version} en :7777, lo reuso ===\n`
     );
-    backendLogStream.end();
-    backendLogStream = null;
     marcarSidecarSano();
+    vigilarBackendAjeno();
+    if (isOtherVersion(found.version, app.getVersion()) && !_avisadoVersion) {
+      _avisadoVersion = true;
+      dialog.showMessageBox({
+        type: "warning",
+        title: "InferBench",
+        message: "Ya había otra versión del backend de InferBench en marcha",
+        detail:
+          `En el puerto 7777 responde la versión ${found.version} y esta app es la ` +
+          `${app.getVersion()}. Se usará esa, pero puede que algo no funcione bien.\n\n` +
+          "Para usar la tuya, cierra el otro backend (o la otra copia de InferBench): " +
+          "esta app arrancará el suyo sola.",
+      });
+    }
     return;
   }
+
+  if (found.kind !== "free") {
+    // Sin el puerto, el sidecar moriría al arrancar cinco veces seguidas y el aviso final
+    // hablaría de un backend caído, no de la causa.
+    if (!_avisadoPuerto) {
+      _avisadoPuerto = true;
+      dialog.showErrorBox(
+        "El puerto 7777 está ocupado",
+        "InferBench necesita el puerto 7777 y lo está usando otro programa" +
+          (found.kind === "unresponsive" ? " que no contesta" : "") +
+          ".\n\nCiérralo e InferBench se conectará solo." +
+          (process.platform === "win32"
+            ? " Para saber cuál es, en PowerShell:\n" +
+              "Get-Process -Id (Get-NetTCPConnection -LocalPort 7777 -State Listen).OwningProcess"
+            : "")
+      );
+    }
+    vigilarBackendAjeno();
+    return;
+  }
+  _avisadoPuerto = false;
 
   const exeName =
     process.platform === "win32" ? "inferbench-backend.exe" : "inferbench-backend";
@@ -95,9 +150,10 @@ async function startBackendSidecar() {
 
   // Sin este manejador, un ENOENT (sidecar ausente en el paquete) emite 'error' sin
   // escuchador y tumba el proceso principal: la app "no abre" y el usuario no sabe por qué.
-  backendProcess.on("error", (err) => {
+  const proc = backendProcess;
+  proc.on("error", (err) => {
     backendLogStream?.write(`[sidecar] fallo al arrancar: ${err.message}\n`);
-    backendProcess = null;
+    if (backendProcess === proc) backendProcess = null;
     dialog.showErrorBox(
       "InferBench no pudo arrancar su backend",
       `No se pudo ejecutar el sidecar:\n${exePath}\n\n${err.message}\n\n` +
@@ -105,11 +161,31 @@ async function startBackendSidecar() {
     );
   });
 
-  backendProcess.on("exit", (code, signal) => {
+  proc.on("exit", (code, signal) => {
     backendLogStream?.write(`[sidecar] terminó code=${code} signal=${signal}\n`);
-    backendProcess = null;
+    if (backendProcess === proc) backendProcess = null;
     programarReintento(`code=${code} signal=${signal}`);
   });
+}
+
+// Un backend que no hemos lanzado nosotros no emite `exit`: hay que preguntar. En cuanto el
+// puerto queda libre de verdad (dos veces seguidas), se arranca el propio.
+let _vigilante = null;
+function vigilarBackendAjeno() {
+  if (_vigilante) return;
+  let libres = 0;
+  _vigilante = setInterval(async () => {
+    const { kind } = await probeBackend();
+    if (!_vigilante || _cerrando) return;
+    libres = kind === "free" ? libres + 1 : 0;
+    if (libres < 2) return;
+    dejarDeVigilar();
+    startBackendSidecar().catch(() => {});
+  }, 3000);
+}
+function dejarDeVigilar() {
+  clearInterval(_vigilante);
+  _vigilante = null;
 }
 
 // Reintento del sidecar.
@@ -155,7 +231,7 @@ function marcarSidecarSano() {
 async function esperarSidecarSano(intentos = 20) {
   for (let i = 0; i < intentos; i++) {
     if (_cerrando) return;
-    if (await healthyBackendAlreadyRunning()) {
+    if ((await probeBackend()).kind === "ours") {
       marcarSidecarSano();
       return;
     }
@@ -163,10 +239,34 @@ async function esperarSidecarSano(intentos = 20) {
   }
 }
 
-function stopBackendSidecar() {
+// Tope de la parada ordenada: parar un contenedor de Docker puede llevar unos 10 s.
+const SHUTDOWN_MS = 12000;
+let _parada = null;
+
+/**
+ * Pide al backend que pare motores y contenedores, y después lo mata. Matarlo sin avisar se
+ * lleva por delante a llama-server, pero no a los contenedores, que seguirían con la VRAM.
+ * Un backend que no es nuestro no se toca.
+ */
+function shutdownBackend() {
+  _cerrando = true;
+  _parada ??= (async () => {
+    if (backendProcess) {
+      await fetch(`${BACKEND_URL}/api/system/shutdown`, {
+        method: "POST",
+        signal: AbortSignal.timeout(SHUTDOWN_MS),
+      }).catch(() => {}); // sin esa ruta, colgado o ya muerto: se mata igual
+    }
+    killBackendSidecar();
+  })();
+  return _parada;
+}
+
+function killBackendSidecar() {
   // A partir de aquí el sidecar muere a propósito: que el `exit` NO dispare un reintento
   // (si no, cerrar la app relanzaría el backend que acabamos de matar).
   _cerrando = true;
+  dejarDeVigilar();
   if (_reintentoEnCurso) {
     clearTimeout(_reintentoEnCurso);
     _reintentoEnCurso = null;
@@ -178,7 +278,7 @@ function stopBackendSidecar() {
     // arranca un hijo con el intérprete real, que sobrevive y sigue ocupando el :7777.
     // `taskkill /T` se lleva el árbol entero.
     //
-    // spawnSync, no spawn: esto corre desde `before-quit`, que NO espera trabajo asíncrono.
+    // spawnSync, no spawn: con el apagado de Windows no hay tiempo para trabajo asíncrono.
     // Con la versión asíncrona Electron se moría antes de que el taskkill llegase a
     // ejecutarse y el backend quedaba huérfano igual — MEDIDO: cerrando la ventana con
     // CloseMainWindow, el proceso de Electron desaparecía y `inferbench-backend` seguía
@@ -216,17 +316,63 @@ function createWindow() {
   win.once("ready-to-show", () => win.show());
 
   win.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
+    if (isWebUrl(url)) shell.openExternal(url);
     return { action: "deny" };
   });
+  // La ventana tiene acceso a la API local: no debe acabar enseñando otra página.
+  win.webContents.on("will-navigate", (event, url) => {
+    if (!isAppUrl(url, APP_URL)) event.preventDefault();
+  });
 
-  if (isDev) {
-    win.loadURL("http://localhost:5173");
-  } else {
-    win.loadFile(path.join(__dirname, "..", "dist", "index.html"));
-  }
+  win.on("close", (event) => {
+    if (_cierreConfirmado || !backendProcess) return;
+    event.preventDefault();
+    confirmarCierre(win);
+  });
+  // Windows se apaga o cierra sesión: no hay tiempo para preguntar ni para esperar.
+  win.on("session-end", killBackendSidecar);
 
+  win.loadURL(APP_URL);
   return win;
+}
+
+let _cierreConfirmado = false;
+let _preguntando = false;
+let _saliendo = false; // el cierre viene de «salir de la app», no de cerrar la ventana
+
+/** Cerrar la ventana para el backend: si hay trabajo a medias, se pregunta antes. */
+async function confirmarCierre(win) {
+  if (_preguntando) return;
+  _preguntando = true;
+  try {
+    const modules = await fetch(`${BACKEND_URL}/api/modules`, {
+      signal: AbortSignal.timeout(2000),
+    })
+      .then((r) => r.json())
+      .catch(() => null);
+    const work = pendingWork(modules);
+    if (work.length) {
+      const { response } = await dialog.showMessageBox(win, {
+        type: "question",
+        title: "InferBench",
+        message: `Hay ${work.join(" y ")}`,
+        detail: "Si cierras InferBench se detendrá y se perderá lo que no haya terminado.",
+        buttons: ["Seguir aquí", "Cerrar igualmente"],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      if (response === 0) {
+        _saliendo = false;
+        return;
+      }
+    }
+    _cierreConfirmado = true;
+    if (_saliendo) app.quit();
+    else if (!win.isDestroyed()) win.close();
+  } finally {
+    _preguntando = false;
+  }
 }
 
 // Instancia única: un segundo doble-click sobre el acceso directo levantaría OTRO sidecar
@@ -239,6 +385,8 @@ if (!app.requestSingleInstanceLock()) {
     if (win) {
       if (win.isMinimized()) win.restore();
       win.focus();
+    } else if (_cerrando && process.platform !== "darwin") {
+      app.relaunch(); // la han abierto mientras terminaba de cerrarse
     }
   });
 
@@ -253,13 +401,35 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on("window-all-closed", () => {
-    stopBackendSidecar();
-    if (process.platform !== "darwin") app.quit();
+    if (process.platform === "darwin") shutdownBackend(); // la app sigue en el Dock
+    else app.quit();
   });
 
-  app.on("before-quit", stopBackendSidecar);
+  app.on("before-quit", () => {
+    _saliendo = true;
+  });
 
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  // Con las ventanas ya cerradas: se retiene la salida hasta que el backend haya parado.
+  let parado = false;
+  app.on("will-quit", (event) => {
+    if (parado) return;
+    event.preventDefault();
+    shutdownBackend().finally(() => {
+      parado = true;
+      app.quit();
+    });
+  });
+
+  // macOS: al cerrar la ventana se paró el backend; al volver desde el Dock hace falta otro.
+  app.on("activate", async () => {
+    if (BrowserWindow.getAllWindows().length > 0) return;
+    createWindow();
+    await _parada;
+    _parada = null;
+    _cerrando = false;
+    _saliendo = false;
+    _cierreConfirmado = false;
+    _reintentos = 0;
+    startBackendSidecar().catch(() => {});
   });
 }

@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 from importlib.metadata import PackageNotFoundError, version as _pkg_version
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -10,6 +11,7 @@ from fastapi.responses import JSONResponse
 from loguru import logger
 
 from api.modules import router as modules_router
+from api.system import shutdown_engines
 from core.docker_mgr import availability as docker_availability
 from db import init_db, reconcile_orphan_runs
 from modules import registry as module_registry
@@ -18,6 +20,16 @@ from modules import state as module_state
 
 @asynccontextmanager
 async def lifespan(app_: FastAPI):
+    try:
+        async with _servicio():
+            yield
+    finally:
+        # Sin esto, llama-server sobrevive a la app con la VRAM ocupada.
+        await shutdown_engines()
+
+
+@asynccontextmanager
+async def _servicio():
     init_db()
     # Runs que quedaron colgadas en `running` de una ejecución anterior: el proceso que las
     # ejecutaba ya no existe, así que aquí es donde se cierran. Si no, el Historial las
@@ -103,14 +115,35 @@ async def _block_disabled_modules(request: Request, call_next):
     return await call_next(request)
 
 
+def _foreign_origin(origin: str) -> bool:
+    """¿La petición sale de una web que no es la app?
+
+    `null` es lo que manda un iframe aislado, que cualquier web puede crear. La app instalada
+    carga por file:// y no manda `Origin` (medido con su Electron).
+    """
+    if origin == "null":
+        return True
+    if not origin.startswith(("http://", "https://")):
+        return False
+    try:
+        return (urlsplit(origin).hostname or "") not in _ALLOWED_HOSTS
+    except ValueError:  # malformado
+        return True
+
+
 @app.middleware("http")
 async def _block_dns_rebinding(request: Request, call_next):
     host = request.headers.get("host")
     if not host or _hostname(host) not in _ALLOWED_HOSTS:
         return JSONResponse(
             status_code=403,
-            content={"detail": "Host no permitido. La API de InferBench solo acepta loopback."},
+            content={"detail": "Host not allowed. The InferBench API only accepts loopback."},
         )
+    # CORS impide a una web LEER la respuesta, pero no enviar el POST: sin esto, cualquier
+    # página abierta en el navegador podría parar un motor o lanzar una instalación.
+    origin = request.headers.get("origin", "")
+    if _foreign_origin(origin):
+        return JSONResponse(status_code=403, content={"detail": "Origin not allowed."})
     return await call_next(request)
 
 

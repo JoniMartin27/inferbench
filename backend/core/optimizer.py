@@ -14,7 +14,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from . import compat
-from .hardware import HardwareInfo, detect_hardware
+from .hardware import HardwareInfo, detect_hardware, gpu_memory_gb, native_vram_budget_gb
 from .models_catalog import Model, get_model, load_models
 
 # Cuantizaciones por motor (de mayor a menor calidad)
@@ -50,6 +50,15 @@ ENGINE_KV_PREFERENCE: dict[str, list[str]] = {
 }
 
 MIN_CONTEXT = 4096
+
+# Contexto para el que se reserva VRAM al repartir los expertos de un MoE. Tiene que dar
+# para el prompt de contexto largo del benchmark (~21 KB de texto) más la respuesta.
+MOE_CONTEXT_RESERVE = 12288
+
+# Cuantización mínima que se considera «calidad usable» al RECOMENDAR. Es el mismo piso que
+# lleva `most_powerful_per_compression`. Nada impide ejecutar por debajo: solo decide qué
+# se PRESENTA como recomendado.
+QUALITY_FLOOR: dict[str, str] = {"llamacpp": "Q4_K_M", "ollama": "q4_K_M"}
 
 # Orden de preferencia de status: 'ok'/'moe' (todo en GPU) > 'partial' > 'cpu' > 'disk'.
 _STATUS_RANK: dict[str, int] = {"ok": 0, "moe": 1, "partial": 2, "cpu": 3, "disk": 4}
@@ -100,7 +109,13 @@ def get_optimal_config(
     model_id: str,
     hw: HardwareInfo | None = None,
     quant_floor: str | None = None,
+    quants: list[str] | None = None,
 ) -> OptimalConfig:
+    """La mejor configuración que cabe.
+
+    `quant_floor` deja fuera las cuantizaciones por debajo de ese piso; `quants` limita la
+    búsqueda a una lista concreta (y entonces el piso no se mira).
+    """
     model = get_model(model_id)
     if model is None:
         return OptimalConfig(
@@ -122,8 +137,9 @@ def get_optimal_config(
         )
 
     hw = hw or detect_hardware()
-    snap = compat.HardwareSnapshot(vram_gb=hw.primary_vram_gb, ram_gb=hw.ram_gb)
-    quants = quants_above_floor(engine_id, quant_floor)
+    snap = compat.HardwareSnapshot.from_hardware(hw)
+    if quants is None:
+        quants = quants_above_floor(engine_id, quant_floor)
     kv_pref = ENGINE_KV_PREFERENCE.get(engine_id, ["f16"])
 
     rationale: list[str] = [f"Hardware: {hw.primary_vram_gb}GB VRAM + {hw.ram_gb}GB RAM"]
@@ -151,8 +167,10 @@ def get_optimal_config(
                 total = (
                     compat.get_model_size_gb(model, quant)
                     + max_ctx * compat.get_kv_per_token_gb(model, kv)
-                    + 0.6
+                    + compat.OVERHEAD_GB
                 )
+                # MoE offload aplica también en "disk" (huge MoE paginan desde disco)
+                moe_used = moe_candidate if status in {"moe", "disk"} and model.is_moe else None
                 # Calcular ngl óptimo para llama.cpp
                 flags = _default_flags(engine_id, model, status, snap)
                 if engine_id in ("llamacpp",):
@@ -162,13 +180,11 @@ def get_optimal_config(
                         quant,
                         kv,
                         max_ctx,
-                        moe_offload=moe_candidate if status == "moe" else None,
+                        moe_offload=moe_used,
                     )
                     flags["ngl"] = ngl
                     flags["ngl_mode"] = mode
 
-                # MoE offload aplica también en "disk" (huge MoE paginan desde disco)
-                moe_used = moe_candidate if status in {"moe", "disk"} and model.is_moe else None
                 cfg = OptimalConfig(
                     engine=engine_id,
                     model_id=model_id,
@@ -190,9 +206,9 @@ def get_optimal_config(
                         f"Contexto máximo automático: {max_ctx} tokens",
                         f"Memoria estimada total: {round(total, 2)} GB"
                         + (
-                            f" (de los cuales ~{round(total - snap.vram_gb - snap.ram_gb, 1)}GB "
+                            f" (de los cuales ~{round(total - snap.capacity_gb(1.0), 1)}GB "
                             f"se paginarán desde disco)"
-                            if status == "disk" and total > snap.vram_gb + snap.ram_gb
+                            if status == "disk" and total > snap.capacity_gb(1.0)
                             else ""
                         ),
                     ],
@@ -218,6 +234,38 @@ def get_optimal_config(
     )
 
 
+def quant_candidates(
+    engine_id: str,
+    model_id: str,
+    hw: HardwareInfo | None = None,
+    quant_floor: str | None = None,
+) -> list[OptimalConfig]:
+    """Configuraciones viables de un modelo, UNA por cuantización, de más a menos recomendable.
+
+    Para quien tenga que elegir una cuantización que además EXISTA en el repo: se recorre
+    la lista y se usa la primera que exista. La primera de todas coincide con lo que
+    recomienda el Dashboard. Las que quedan por debajo del piso de calidad (por defecto
+    `QUALITY_FLOOR` del motor) van siempre al final, como último recurso.
+    """
+    hw = hw or detect_hardware()
+    piso = quant_floor or QUALITY_FLOOR.get(engine_id)
+    todas = quants_above_floor(engine_id, None)
+    sobre_piso = set(quants_above_floor(engine_id, piso))
+    kv_pref = ENGINE_KV_PREFERENCE.get(engine_id, ["f16"])
+
+    filas: list[tuple[tuple[bool, int, int, int], OptimalConfig]] = []
+    for i, quant in enumerate(todas):
+        cfg = get_optimal_config(engine_id, model_id, hw, quants=[quant])
+        if not cfg.feasible or cfg.quant is None:
+            continue
+        # Mismo criterio que `get_optimal_config`: todo en GPU (ok/moe) empata, luego la
+        # KV menos comprimida y luego la cuantización de más calidad.
+        rango = 0 if cfg.status in {"ok", "moe"} else _STATUS_RANK.get(cfg.status, 9)
+        kv = kv_pref.index(cfg.kv_cache) if cfg.kv_cache in kv_pref else len(kv_pref)
+        filas.append(((quant not in sobre_piso, rango, kv, i), cfg))
+    return [cfg for _, cfg in sorted(filas, key=lambda f: f[0])]
+
+
 def _fit_status_kv(
     model: Model,
     hw: compat.HardwareSnapshot,
@@ -236,26 +284,25 @@ def _fit_status_kv(
     kv_overhead = context_len * kv_per_tok_gb
 
     if kv_in_ram:
-        vram_need = model_size + 0.6
+        vram_need = model_size + compat.OVERHEAD_GB
         ram_extra = kv_overhead
     else:
-        vram_need = model_size + kv_overhead + 0.6
+        vram_need = model_size + kv_overhead + compat.OVERHEAD_GB
         ram_extra = 0.0
+    # Que quepa la parte de GPU no basta: el resto tiene que caber en RAM.
+    cabe_en_total = vram_need + ram_extra <= hw.capacity_gb(0.8)
 
     # MoE con offload: solo shared+gating+atención+KV deben caber en VRAM
     if model.is_moe and engine_id == "llamacpp" and hw.vram_gb > 0:
         shared = compat.moe_shared_gb(model, model_size)
-        if shared + (0.0 if kv_in_ram else kv_overhead) <= hw.vram_gb:
+        if cabe_en_total and shared + (0.0 if kv_in_ram else kv_overhead) <= hw.vram_gb:
             return "moe"
 
-    if vram_need <= hw.vram_gb and ram_extra <= hw.ram_gb * 0.8:
-        return "ok"
-    if (
-        hw.vram_gb > 0
-        and vram_need <= hw.vram_gb + hw.ram_gb * 0.8
-        and ram_extra <= hw.ram_gb * 0.8
-    ):
-        return "partial"
+    if cabe_en_total and ram_extra <= hw.ram_gb * 0.8:
+        if vram_need <= hw.vram_gb:
+            return "ok"
+        if hw.vram_gb > 0:
+            return "partial"
     if vram_need + ram_extra <= hw.ram_gb * 0.8:
         return "cpu"
     return "fail"
@@ -272,7 +319,7 @@ def most_powerful_per_compression(
     Muestra el beneficio real de comprimir: liberar VRAM permite cargar modelos más grandes.
     """
     hw = hw or detect_hardware()
-    snap = compat.HardwareSnapshot(vram_gb=hw.primary_vram_gb, ram_gb=hw.ram_gb)
+    snap = compat.HardwareSnapshot.from_hardware(hw)
     # Piso de calidad: comparamos "el más grande que cabe a calidad usable" (≥Q4_K_M).
     # Sin piso, el más potente sería siempre un modelo enorme a IQ1_S (1.5-bit, inservible).
     quants = ["Q8_0", "Q6_K", "Q5_K_M", "Q4_K_M"]
@@ -340,26 +387,42 @@ def _rec_entry(
 
 
 def _estimate_moe_offload(
-    model: Model, hw: compat.HardwareSnapshot, quant: str = "Q4_K_M"
+    model: Model,
+    hw: compat.HardwareSnapshot,
+    quant: str = "Q4_K_M",
+    vram_budget_gb: float | None = None,
+    context_len: int | None = None,
 ) -> int | None:
-    """Estima un valor sensato de --n-cpu-moe para el `quant` indicado.
+    """El menor --n-cpu-moe con el que los pesos que quedan en GPU MÁS la KV caben.
 
-    Heurística: descargamos a CPU las suficientes capas MoE para que las partes
-    "shared" + KV quepan en VRAM. Usa model.n_layer real cuando está disponible.
-    El tamaño se mide para el quant REAL (un Q8_0 ocupa ~2× un Q4_K_M → hay que
-    descargar más capas; estimarlo siempre con Q4_K_M provocaba OOM a quant alto).
+    `vram_budget_gb` es la VRAM libre de verdad (ver `_vram_disponible`); sin él se usa la
+    total. `context_len` es el contexto para el que se reserva la KV (a f16, el peor caso):
+    pásalo cuando el usuario lo fija, o 0 si la KV va a RAM. Por defecto se reservan
+    `MOE_CONTEXT_RESERVE` tokens.
+
+    Devuelve None si no es MoE, si no hay GPU o si el modelo entero ya cabe. Si no cabe ni
+    con todos los expertos en CPU devuelve `n_layer`, y entonces `compute_optimal_ngl`
+    recorta además las capas. El tamaño se mide para el quant REAL (un Q8_0 ocupa ~2× un
+    Q4_K_M y necesita descargar más capas).
     """
-    if hw.vram_gb <= 0 or model.params_b <= 0:
+    vram = _vram_disponible(hw, vram_budget_gb)
+    if not model.is_moe or vram <= 0 or model.params_b <= 0:
         return None
     n_layers = model.n_layer or 32
-    base_size = compat.get_model_size_gb(model, quant)
-    if base_size <= hw.vram_gb:
+    size = compat.get_model_size_gb(model, quant)
+    kv_tok = compat.kv_per_token_mb_f16(model) / 1024.0
+
+    ctx_minimo = MIN_CONTEXT if context_len is None else context_len
+    if size + min(ctx_minimo, model.max_ctx) * kv_tok + compat.OVERHEAD_GB <= vram:
         return None
-    # Cuántas capas MoE deben ir a CPU para que el resto quepa
-    excess_ratio = max(0.0, (base_size - hw.vram_gb * 0.85) / base_size)
-    n_offload = int(excess_ratio * n_layers)
-    # Al menos 1, máximo n_layer (todos los expertos a CPU)
-    return max(1, min(n_layers, n_offload))
+
+    ctx_reserva = MOE_CONTEXT_RESERVE if context_len is None else context_len
+    kv_gb = min(ctx_reserva, model.max_ctx) * kv_tok
+    for n_cpu in range(1, n_layers):
+        pesos = compat.moe_weights_vram_gb(model, size, n_cpu)
+        if pesos + kv_gb + compat.OVERHEAD_GB <= vram:
+            return n_cpu
+    return n_layers
 
 
 def _gpu_mem_fraction(vram_total_gb: float, headroom_gb: float = 1.0) -> float:
@@ -425,19 +488,35 @@ def compute_optimal_ngl(
     Devuelve (ngl, mode) donde mode ∈ {"all", "partial", "moe"}.
     Para "all": modelo completo en VRAM → ngl=999.
     Para "partial": modelo no cabe; calculamos cuántas capas caben.
-    Para "moe": el offload por --n-cpu-moe ya manejará reparto, ngl=999.
+    Para "moe": con los expertos descargados por --n-cpu-moe todo lo demás cabe → ngl=999.
+    Si ni así cabe, "partial" también para un MoE.
 
     `vram_budget_gb` acota el plan a la VRAM realmente libre (ver `_vram_disponible`).
     """
+    kv_overhead = context_len * compat.get_kv_per_token_gb(model, kv_cache)
+    vram = _vram_disponible(hw, vram_budget_gb)
+    return _ngl_para_kv(model, vram, quant, kv_overhead, moe_offload)
+
+
+def _factor_kv(kv_k: str, kv_v: str) -> float:
+    """Factor medio de la KV: K y V pesan lo mismo pero pueden ir a tipos distintos."""
+    return (compat.KV_FACTOR.get(kv_k, 1.0) + compat.KV_FACTOR.get(kv_v, 1.0)) / 2.0
+
+
+def _ngl_para_kv(
+    model: Model, vram: float, quant: str, kv_overhead: float, moe_offload: int | None
+) -> tuple[int, str]:
+    """Reparto de capas para una KV de `kv_overhead` GB y `vram` GB (ver `compute_optimal_ngl`)."""
     n_layer = model.n_layer or 32  # fallback razonable
     model_size = compat.get_model_size_gb(model, quant)
-    kv_overhead = context_len * compat.get_kv_per_token_gb(model, kv_cache)
-    overhead = 0.6  # context, scratch, etc.
-    vram = _vram_disponible(hw, vram_budget_gb)
+    overhead = compat.OVERHEAD_GB
 
-    # MoE con --n-cpu-moe: la GPU lleva gating + atención (poca cosa), el offload manejará el resto
     if model.is_moe and moe_offload and moe_offload > 0:
-        return 999, "moe"
+        for ngl in range(n_layer, 0, -1):
+            pesos = compat.moe_weights_vram_gb(model, model_size, moe_offload, ngl)
+            if pesos + kv_overhead * ngl / n_layer + overhead <= vram:
+                return (999, "moe") if ngl == n_layer else (ngl, "partial")
+        return 0, "partial"
 
     # ¿Cabe entero?
     total = model_size + kv_overhead + overhead
@@ -478,25 +557,34 @@ def plan_llamacpp_run(
     en vez del que el usuario ejecuta (causaba OOM y desaprovechaba la compresión).
     """
     model_size = compat.get_model_size_gb(model, quant)
-    kv_factor = (compat.KV_FACTOR.get(kv_k, 1.0) + compat.KV_FACTOR.get(kv_v, 1.0)) / 2.0
-    kv_per_tok_gb = compat.kv_per_token_mb_f16(model) * kv_factor / 1024.0
-    overhead = 0.6
+    kv_per_tok_gb = compat.kv_per_token_mb_f16(model) * _factor_kv(kv_k, kv_v) / 1024.0
+    overhead = compat.OVERHEAD_GB
     vram = _vram_disponible(hw, vram_budget_gb)
+    # Lo que cabe entre VRAM libre y RAM (en memoria unificada, sin sumarlas).
+    capacidad = hw.model_copy(update={"vram_gb": vram}).capacity_gb(0.7)
 
-    # VRAM que ocupan los pesos en GPU (con MoE offload solo va shared+gating+atención)
-    if model.is_moe and moe_offload and moe_offload > 0:
-        weights_vram = compat.moe_weights_vram_gb(model, model_size)
+    # VRAM que ocupan los pesos en GPU. En un MoE, los expertos de las capas que
+    # `moe_offload` NO manda a CPU también cuentan.
+    con_offload = bool(model.is_moe and moe_offload and moe_offload > 0)
+    if con_offload:
+        weights_vram = compat.moe_weights_vram_gb(model, model_size, moe_offload)
     else:
         weights_vram = model_size
 
     if kv_in_ram:
         # --no-kv-offload: la KV vive en RAM → el contexto lo limita la RAM, no la VRAM.
         avail_for_kv = hw.ram_gb * 0.6
+        if hw.unified:  # los pesos salen de esa misma memoria
+            avail_for_kv = min(avail_for_kv, capacidad - model_size - overhead)
     elif weights_vram <= vram:
         avail_for_kv = vram - weights_vram - overhead
     else:
         # Los pesos no caben enteros: offload parcial; la KV comparte lo que quede.
-        avail_for_kv = max(0.0, (vram + hw.ram_gb * 0.7) - model_size - overhead - 0.2)
+        avail_for_kv = max(0.0, capacidad - model_size - overhead - 0.2)
+        if con_offload:
+            # Cada capa que se queda en GPU arrastra su KV: un contexto enorme en RAM
+            # dejaría la GPU sin capas.
+            avail_for_kv = min(avail_for_kv, MOE_CONTEXT_RESERVE * kv_per_tok_gb)
 
     if avail_for_kv <= 0.3 or kv_per_tok_gb <= 0:
         # Acotar a max_ctx: este valor va directo al -c de arranque; un modelo con
@@ -506,11 +594,101 @@ def plan_llamacpp_run(
         max_ctx = max(2048, min((int(avail_for_kv / kv_per_tok_gb) // 1024) * 1024, model.max_ctx))
 
     # ngl para ESTE quant. Con KV en RAM, la KV no cuenta en VRAM (ctx=0 para el cálculo).
-    ngl_ctx = 0 if kv_in_ram else max_ctx
-    ngl, mode = compute_optimal_ngl(
-        model, hw, quant, kv_k, ngl_ctx, moe_offload=moe_offload, vram_budget_gb=vram_budget_gb
+    return ngl_for_context(
+        model,
+        hw,
+        quant=quant,
+        kv_k=kv_k,
+        kv_v=kv_v,
+        ctx=max_ctx,
+        vram_budget_gb=vram_budget_gb,
+        moe_offload=moe_offload,
+        kv_in_ram=kv_in_ram,
     )
-    return max_ctx, ngl, mode
+
+
+def ngl_for_context(
+    model: Model,
+    snap: compat.HardwareSnapshot,
+    *,
+    quant: str,
+    kv_k: str,
+    kv_v: str,
+    ctx: int,
+    vram_budget_gb: float | None,
+    moe_offload: int | None = None,
+    kv_in_ram: bool = False,
+) -> tuple[int, int, str]:
+    """Reparto de capas para un contexto FIJADO (p. ej. por el usuario).
+
+    Devuelve (ctx acotado a la ventana del modelo, ngl, ngl_mode). Cambiar el contexto
+    conservando el `ngl` calculado para otro desborda la VRAM: la KV crece con él.
+    """
+    ctx = max(1, min(int(ctx), model.max_ctx))
+    kv_gb = 0.0
+    if not kv_in_ram:
+        kv_gb = ctx * compat.kv_per_token_mb_f16(model) * _factor_kv(kv_k, kv_v) / 1024.0
+    vram = _vram_disponible(snap, vram_budget_gb)
+    ngl, mode = _ngl_para_kv(model, vram, quant, kv_gb, moe_offload)
+    return ctx, ngl, mode
+
+
+class LaunchPlan(BaseModel):
+    """Lo que hay que pasarle a llama-server para que el modelo quepa ahora mismo."""
+
+    ctx: int
+    ngl: int
+    ngl_mode: str
+    moe_offload: int | None = None
+    vram_budget_gb: float | None = None  # None = sin medida de VRAM libre
+
+
+def plan_launch(
+    model: Model,
+    hw: HardwareInfo,
+    *,
+    quant: str,
+    kv_k: str,
+    kv_v: str,
+    kv_in_ram: bool = False,
+    ctx: int | None = None,
+    extra_gb: float = 0.0,
+) -> LaunchPlan:
+    """Plan de arranque nativo, el mismo para el benchmark y para Serve.
+
+    Se planifica contra la VRAM LIBRE, no contra la total de la tarjeta. MEDIDO en una 3070
+    de 8 GB con el escritorio ocupando 2,4 GB: el plan de llama-3.1-8b Q4_K_M salía ctx
+    23552 con las 33 capas en GPU (7,3 GB) sobre 5,7 GB libres → `CUDA error: out of memory`.
+    Llámalo justo antes de arrancar y con el motor anterior ya parado: si no, la VRAM que
+    ese motor ocupaba cuenta como gastada.
+
+    `ctx`: contexto fijado por el usuario. Manda sobre el calculado, y las capas se
+    recalculan para él. `extra_gb`: lo que ocupa además del modelo (el proyector de visión).
+    """
+    snap = compat.HardwareSnapshot.from_hardware(hw)
+    libre: float | None = native_vram_budget_gb()
+    if not libre:
+        # 0 quiere decir dos cosas: «no se puede medir» o «no queda nada». En la segunda no
+        # se puede planificar con la VRAM total.
+        libre = 0.01 if gpu_memory_gb()[1] > 0 else None
+    elif extra_gb:
+        libre = max(0.01, libre - extra_gb)
+    moe = _estimate_moe_offload(
+        model, snap, quant, vram_budget_gb=libre, context_len=0 if kv_in_ram else ctx
+    )
+    comun: dict[str, Any] = dict(
+        quant=quant,
+        kv_k=kv_k,
+        kv_v=kv_v,
+        kv_in_ram=kv_in_ram,
+        moe_offload=moe,
+        vram_budget_gb=libre,
+    )
+    if ctx:
+        n_ctx, ngl, modo = ngl_for_context(model, snap, ctx=ctx, **comun)
+    else:
+        n_ctx, ngl, modo = plan_llamacpp_run(model, snap, **comun)
+    return LaunchPlan(ctx=n_ctx, ngl=ngl, ngl_mode=modo, moe_offload=moe, vram_budget_gb=libre)
 
 
 def benefits_summary(cfg: OptimalConfig, model: Model, hw: compat.HardwareSnapshot) -> list[str]:
@@ -545,9 +723,9 @@ def benefits_summary(cfg: OptimalConfig, model: Model, hw: compat.HardwareSnapsh
             f"Low tok/s, but it makes the model runnable at all"
         )
     if cfg.flags.get("mlock"):
-        out.append("--mlock: keeps the OS from swapping the model out")
+        out.append("Memory lock: keeps the OS from swapping the model out")
     if cfg.flags.get("noMmap"):
-        out.append("--no-mmap: loads straight into memory, avoiding a second mapped copy")
+        out.append("No memory mapping: loads straight into memory, avoiding a second mapped copy")
     if cfg.flags.get("cacheReuse"):
         out.append(f"--cache-reuse {cfg.flags['cacheReuse']}: reuses KV from similar prompts")
     if cfg.flags.get("prefixCaching"):

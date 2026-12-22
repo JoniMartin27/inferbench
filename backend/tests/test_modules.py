@@ -92,10 +92,13 @@ def test_toda_ruta_montada_tiene_modulo():
     """La guarda decide por prefijo. Una ruta sin dueño no se podría apagar nunca, y un
     router cuyo prefijo no esté declarado en su módulo se colaría con el módulo apagado."""
     propias_de_fastapi = {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
-    for ruta in app.routes:
-        if ruta.path in propias_de_fastapi:
-            continue
-        assert registry.module_for_path(ruta.path) is not None, f"ruta sin módulo: {ruta.path}"
+    # Del esquema y no de `app.routes`: las versiones nuevas de FastAPI guardan ahí los
+    # routers incluidos como un objeto sin `path`.
+    rutas = set(app.openapi()["paths"])
+    rutas |= {r.path for r in app.routes if hasattr(r, "path")}
+    assert "/api/health" in rutas and "/api/benchmark/run" in rutas
+    for ruta in rutas - propias_de_fastapi:
+        assert registry.module_for_path(ruta) is not None, f"ruta sin módulo: {ruta}"
 
 
 def test_las_rutas_de_un_router_caen_en_los_prefijos_de_su_modulo():
@@ -256,10 +259,17 @@ def _runner_falso() -> SimpleNamespace:
     async def run():
         return None
 
+    async def _emit(_evt):
+        return None
+
     return SimpleNamespace(
         run_id="run-falsa",
         req=SimpleNamespace(engine="motor-de-test", model="m", quant="Q4_K_M", engine_opts={}),
         queue=asyncio.Queue(),
+        cancelled=asyncio.Event(),
+        outcome="done",
+        error="",
+        emit=_emit,
         results=[],
         resolved_opts={},
         run=run,

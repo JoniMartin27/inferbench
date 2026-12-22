@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "./api";
+import { api, httpStatus } from "./api";
 import { enabledMap, isModuleEnabled, legacyModesToDisable } from "./lib/modules.js";
 
 // Estado de los módulos, compartido por toda la app. La verdad está en el backend: aquí
@@ -41,8 +41,8 @@ async function migrateLegacyModes() {
 
 export function ModulesProvider({ children }) {
   const [modules, setModules] = useState(null);
-  // true tras el primer intento, haya contestado el backend o no: hasta entonces no se
-  // sabe si la vista guardada pertenece a un módulo apagado.
+  // true cuando el backend ha contestado: hasta entonces no se sabe si la vista guardada
+  // pertenece a un módulo apagado. Que no conteste no cuenta como respuesta.
   const [ready, setReady] = useState(false);
   const migrated = useRef(false);
   // Generación del estado: sube con cada cambio. Un listado pedido antes de un cambio
@@ -62,10 +62,11 @@ export function ModulesProvider({ children }) {
         }
       }
       if (mine === gen.current) setModules(list);
-    } catch {
-      /* backend caído: se conserva lo último conocido */
-    } finally {
       setReady(true);
+    } catch (e) {
+      // Backend caído: se conserva lo último conocido y se reintenta. Un 404 sí es una
+      // respuesta: un backend anterior al panel de módulos, con todo encendido.
+      if (httpStatus(e) === 404) setReady(true);
     }
   }, []);
 

@@ -54,6 +54,15 @@ class ImageSpec(BaseModel):
     offload_to_cpu: bool = False
     diffusion_fa: bool = False
 
+    def as_defaults(self) -> dict[str, int | float]:
+        """Parámetros de una petición de generación cuando el usuario no los fija."""
+        return {
+            "steps": self.default_steps,
+            "cfg_scale": self.default_cfg_scale,
+            "width": self.default_size[0],
+            "height": self.default_size[1],
+        }
+
 
 class Model(BaseModel):
     id: str

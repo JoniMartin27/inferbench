@@ -18,6 +18,7 @@ from core.model_manager import (
 from core.models_catalog import Model, get_model, load_models
 from core.optimizer import (
     ENGINE_QUANTS,
+    QUALITY_FLOOR,
     OptimalConfig,
     OptimizeRequest,
     benefits_summary,
@@ -31,11 +32,6 @@ router = APIRouter(prefix="/api", tags=["optimize"])
 
 _STATUS_RANK: dict[str, int] = {"ok": 0, "moe": 1, "partial": 2, "cpu": 3, "disk": 4}
 
-# Cuantización mínima que se considera «calidad usable» al RECOMENDAR. Es el mismo piso que
-# `optimizer.most_powerful_per_compression` lleva aplicando desde siempre en la tabla de
-# Benchmark; aquí faltaba, y por eso las dos vistas de la app se contradecían.
-# Nada impide ejecutar por debajo: el piso solo decide qué se PRESENTA como recomendado.
-QUALITY_FLOOR: dict[str, str] = {"llamacpp": "Q4_K_M", "ollama": "q4_K_M"}
 _STATUS_SCORE: dict[str, float] = {
     "ok": 1.0,
     "moe": 0.9,
@@ -111,8 +107,7 @@ async def optimize(req: OptimizeRequest) -> OptimizeResponse:
         raise HTTPException(404, f"Unknown engine: {req.engine}") from e
     cfg = get_optimal_config(req.engine, req.model_id)
     model = get_model(req.model_id)
-    hw_info = detect_hardware()
-    snap = _compat.HardwareSnapshot(vram_gb=hw_info.primary_vram_gb, ram_gb=hw_info.ram_gb)
+    snap = _compat.HardwareSnapshot.from_hardware(detect_hardware())
     techniques = benefits_summary(cfg, model, snap) if model else []
     return OptimizeResponse(config=cfg, techniques=techniques)
 
@@ -144,8 +139,13 @@ async def recommendations(
     `quality_floor=false` devuelve la lista sin piso. No se esconde nada: se deja de
     presentar como recomendación por defecto.
     """
+    # Recorre el catálogo entero: en un hilo, para no parar el event loop.
+    return await asyncio.to_thread(_recommendations, top, quality_floor)
+
+
+def _recommendations(top: int, quality_floor: bool) -> list[RecommendationRow]:
     hw_info = detect_hardware()
-    snap = _compat.HardwareSnapshot(vram_gb=hw_info.primary_vram_gb, ram_gb=hw_info.ram_gb)
+    snap = _compat.HardwareSnapshot.from_hardware(hw_info)
     local_engine_ids = ("llamacpp", "ollama")
 
     rows: list[RecommendationRow] = []
@@ -214,7 +214,9 @@ async def by_compression(
     """Para cada preset de compresión KV, el modelo descargable más potente que cabe a
     `context_len`. Muestra cómo comprimir la KV-cache libera VRAM para modelos mayores.
     """
-    return most_powerful_per_compression(engine_id=engine, context_len=context_len)
+    return await asyncio.to_thread(
+        most_powerful_per_compression, engine_id=engine, context_len=context_len
+    )
 
 
 @router.get("/optimize/quants", response_model=list[QuantOption])
@@ -240,8 +242,7 @@ async def quants_for_model(
     if eng.meta.type == "api":
         return [QuantOption(quant="none", status="api", size_gb=0.0)]
 
-    hw_info = detect_hardware()
-    snap = _compat.HardwareSnapshot(vram_gb=hw_info.primary_vram_gb, ram_gb=hw_info.ram_gb)
+    snap = _compat.HardwareSnapshot.from_hardware(detect_hardware())
 
     # 1ª pasada: compatibilidad de hardware (VRAM / RAM)
     rows: list[QuantOption] = []
@@ -309,14 +310,23 @@ async def model_engines(
     if model is None:
         raise HTTPException(404, f"Unknown model: {model_id}")
 
-    hw_info = detect_hardware()
+    engines = registry.list_engines()
 
-    async def _rec(eng_id: str) -> EngineRec:
-        eng = registry.get_engine(eng_id)
+    def _sondear() -> list[tuple[OptimalConfig, bool]]:
+        """Lo síncrono y lento (el sondeo de Docker son cientos de ms), todo en UN hilo:
+        así los motores Docker comparten el sondeo cacheado en vez de repetirlo a la vez."""
+        hw_info = detect_hardware()
+        return [
+            (
+                get_optimal_config(eng.meta.id, model_id, hw=hw_info),
+                _runtime_ready(eng.meta.id, eng),
+            )
+            for eng in engines
+        ]
+
+    async def _rec(eng: Engine, cfg: OptimalConfig, runtime_ready: bool) -> EngineRec:
+        eng_id = eng.meta.id
         is_api = eng.meta.type == "api"
-
-        cfg = get_optimal_config(eng_id, model_id, hw=hw_info)
-        runtime_ready = _runtime_ready(eng_id, eng)
 
         # Fuente del modelo y disponibilidad remota
         if is_api:
@@ -364,6 +374,11 @@ async def model_engines(
             score=round(score, 3),
         )
 
-    recs = list(await asyncio.gather(*[_rec(eng.meta.id) for eng in registry.list_engines()]))
+    sondeos = await asyncio.to_thread(_sondear)
+    recs = list(
+        await asyncio.gather(
+            *[_rec(eng, cfg, listo) for eng, (cfg, listo) in zip(engines, sondeos, strict=True)]
+        )
+    )
     recs.sort(key=lambda r: -r.score)
     return recs

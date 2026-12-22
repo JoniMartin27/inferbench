@@ -30,6 +30,7 @@ try {
     # del que fija el proyecto y valida CI.
     Invoke-Native "uv" @("sync", "--locked", "--python", "3.11", "--extra", "build")
     Invoke-Native "uv" @("run", "pyinstaller", "pyinstaller.spec", "--clean", "--noconfirm")
+    Invoke-Native "uv" @("run", "python", "scripts/probar_sidecar.py", "dist/inferbench-backend.exe")
 } finally {
     Pop-Location
 }

@@ -1,4 +1,4 @@
-import { Component, Suspense, lazy, useEffect, useRef, useState } from "react";
+import { Component, Suspense, lazy, useEffect, useState } from "react";
 import {
   LayoutDashboard,
   Cpu,
@@ -19,6 +19,7 @@ import { Button, Spinner } from "./components/ui.jsx";
 import { useT } from "./i18n/index.jsx";
 import { useModules } from "./modules.jsx";
 import { VIEW_MODULE } from "./lib/modules.js";
+import { INITIAL_HEALTH, nextHealth, pollDelay } from "./lib/backendHealth.js";
 
 // Vistas cargadas bajo demanda (code-splitting): el chunk pesado de recharts (gráficos de
 // Historial/Benchmark) ya no entra en el bundle inicial → arranque más rápido de la app.
@@ -88,20 +89,35 @@ const NAV_GROUPS = [
 
 const ALL_NAV = NAV_GROUPS.flatMap((g) => g.items);
 
+// En vez de la vista: sin backend, sus ceros y sus listas vacías parecerían datos.
+function Connecting({ offline, t }) {
+  return (
+    <div role="status" className="flex h-full flex-col items-center justify-center gap-3 px-8 text-center">
+      <Spinner className="text-indigo-400" />
+      <p className="text-sm font-medium text-slate-200">{t("app.connecting.title")}</p>
+      <p className="max-w-md text-xs text-slate-500">
+        {offline ? t("app.connecting.offline") : t("app.connecting.body")}
+      </p>
+    </div>
+  );
+}
+
 export default function App() {
   const t = useT();
   const [active, setActive] = useState(() => {
     return localStorage.getItem("inferbench:lastView") || "guide";
   });
   const [navPayload, setNavPayload] = useState(null);
-  const [health, setHealth] = useState({ status: "checking" });
-  const [counts, setCounts] = useState({ history: 0, models: 0, engines: 0 });
+  const [conn, setConn] = useState(INITIAL_HEALTH);
+  const connected = conn.status === "ok";
+  const health = { ...conn.info, status: conn.status };
+  const [counts, setCounts] = useState({ history: 0, models: 0 });
   // Módulos activables: el estado vive en el backend (panel «Módulos»). `VIEW_MODULE` dice
   // de qué módulo depende cada vista; las que no aparecen ahí se ven siempre.
-  const { modules, ready: modulesReady, isEnabled } = useModules();
+  const { modules, ready: modulesReady, isEnabled, refresh: refreshModules } = useModules();
   const viewOn = (id) => !VIEW_MODULE[id] || isEnabled(VIEW_MODULE[id]);
   // Estado del benchmark a nivel App: sobrevive al cambio de pestaña
-  const benchmark = useBenchmarkRun();
+  const benchmark = useBenchmarkRun(conn.epoch);
 
   const navGroups = NAV_GROUPS.map((g) => ({
     ...g,
@@ -134,28 +150,45 @@ export default function App() {
     setNavPayload(payload);
   };
 
-  // El sondeo no pregunta por el historial si su módulo está apagado: contestaría 503.
-  const historyOn = useRef(true);
-  historyOn.current = isEnabled("history");
-
   useEffect(() => {
-    // Hasta saber qué módulos hay encendidos no se sondea nada.
-    if (!modulesReady) return undefined;
+    let cancelled = false;
+    let timer = null;
+    let state = INITIAL_HEALTH;
+    const tick = async () => {
+      const info = await api.health().catch(() => null);
+      if (cancelled) return;
+      state = nextHealth(state, info);
+      setConn(state);
+      timer = setTimeout(tick, pollDelay(state));
+    };
+    tick();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, []);
+
+  // Al conectar no se espera al siguiente refresco de los módulos: la vista depende de ellos.
+  useEffect(() => {
+    if (conn.epoch) refreshModules();
+  }, [conn.epoch, refreshModules]);
+
+  // El sondeo no pregunta por el historial si su módulo está apagado: contestaría 503.
+  const historyOn = isEnabled("history");
+  useEffect(() => {
+    if (!modulesReady || !connected) return undefined;
     let cancelled = false;
     const tick = async () => {
-      try {
-        const [h, hist, models, engines] = await Promise.all([
-          api.health().catch(() => ({ status: "offline" })),
-          historyOn.current ? api.listHistory().catch(() => []) : [],
-          api.listModels().catch(() => []),
-          api.listEngines().catch(() => []),
-        ]);
-        if (cancelled) return;
-        setHealth(h);
-        setCounts({ history: hist.length, models: models.length, engines: engines.length });
-      } catch {
-        if (!cancelled) setHealth({ status: "offline" });
-      }
+      const [hist, models] = await Promise.all([
+        historyOn ? api.listHistory().catch(() => null) : [],
+        api.listModels().catch(() => null),
+      ]);
+      if (cancelled) return;
+      // Lo que falla conserva el último valor: un 0 parecería que no hay nada.
+      setCounts((c) => ({
+        history: hist?.length ?? c.history,
+        models: models?.length ?? c.models,
+      }));
     };
     tick();
     const id = setInterval(tick, 6000);
@@ -163,7 +196,7 @@ export default function App() {
       cancelled = true;
       clearInterval(id);
     };
-  }, [modulesReady]);
+  }, [modulesReady, connected, historyOn]);
 
   // Una vista que depende de un módulo no se pinta hasta saber si está encendido: si no,
   // al recargar llamaría a rutas apagadas antes de que el efecto de arriba la saque.
@@ -172,7 +205,8 @@ export default function App() {
   // render, y en él no debe montarse la vista de un módulo apagado.
   const shown = viewOn(active) ? active : "modules";
   const Current = ALL_NAV.find((n) => n.id === shown)?.View || Dashboard;
-  const dockerDown = health.status === "ok" && health.docker && health.docker.available === false;
+  const dockerDown = connected && health.docker && health.docker.available === false;
+
 
   return (
     <ToastProvider>
@@ -215,7 +249,8 @@ export default function App() {
                   }`}
                 />
                 <span className="text-slate-500">
-                  {t("app.backendStatus")} {health.status === "ok" ? `v${health.version}` : health.status}
+                  {t("app.backendStatus")}{" "}
+                  {connected ? `v${health.version}` : t(`app.connection.${health.status}`)}
                 </span>
               </div>
             </div>
@@ -228,7 +263,7 @@ export default function App() {
                   </div>
                   {group.items.map(({ id, labelKey, icon: Icon }) => {
                     const isActive = active === id;
-                    const isRunning = id === "benchmark" && !!benchmark.running;
+                    const isRunning = id === "benchmark" && benchmark.busy;
                     const badge =
                       id === "history" && counts.history > 0
                         ? counts.history
@@ -292,7 +327,7 @@ export default function App() {
           </aside>
 
           <main className="flex-1 overflow-y-auto bg-slate-950 text-slate-100">
-            <ViewErrorBoundary key={active} t={t}>
+            <ViewErrorBoundary key={`${active}:${conn.epoch}`} t={t}>
               <Suspense
                 fallback={
                   <div className="flex h-full items-center justify-center text-slate-500">
@@ -300,7 +335,9 @@ export default function App() {
                   </div>
                 }
               >
-                {waiting ? (
+                {!connected ? (
+                  <Connecting offline={conn.status === "offline"} t={t} />
+                ) : waiting ? (
                   <div className="flex h-full items-center justify-center text-slate-500">
                     <Spinner className="text-indigo-400" />
                   </div>

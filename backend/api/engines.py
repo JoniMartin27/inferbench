@@ -39,6 +39,7 @@ class EngineSummary(BaseModel):
     meta: EngineMeta
     status: native_runtime.ProcessStatus | docker_mgr.ContainerStatus | None = None
     runtimes: list[RuntimeAvailability] = []
+    installing: dict | None = None  # último progreso de la instalación en marcha
 
 
 def _binary_avail(ready_full: bool, exe_only: bool) -> RuntimeAvailability:
@@ -160,6 +161,7 @@ def _summarize(engine) -> EngineSummary:
         meta=engine.meta,
         status=_engine_status(engine),
         runtimes=_runtime_avail(engine.meta),
+        installing=(inst.last or {}) if (inst := _INSTALLS.get(engine.meta.id)) else None,
     )
 
 
@@ -188,8 +190,12 @@ async def start_engine(
         raise HTTPException(404, f"Unknown engine: {engine_id}") from e
     if engine.is_api:
         raise HTTPException(400, f"Engine {engine_id} is an API, it can't be started")
+    if ocupado := native_runtime.engine_in_use():
+        raise HTTPException(409, f"{ocupado} Stop it or wait for it to finish.")
     try:
-        return await engine.start(req)
+        return await engine.start(req, outsider=True)
+    except native_runtime.EngineBusyError as e:
+        raise HTTPException(409, str(e)) from e
     except docker_mgr.DockerUnavailableError as e:
         raise HTTPException(503, str(e)) from e
     except NotImplementedError as e:
@@ -222,32 +228,57 @@ async def install_engine(engine_id: str) -> EventSourceResponse:
     if engine_id != "llamacpp":
         raise HTTPException(400, f"No native installer for {engine_id}")
 
+    inst = _INSTALLS.get(engine_id)
+    if inst is None:
+        inst = _Install()
+        _INSTALLS[engine_id] = inst
+        inst.task = asyncio.create_task(_run_install(engine_id, inst))
     queue: asyncio.Queue[dict] = asyncio.Queue()
-
-    async def progress(evt: dict) -> None:
-        await queue.put(evt)
-
-    async def runner() -> None:
-        try:
-            path = await binary_manager.install_llamacpp(progress=progress)
-            await queue.put({"phase": "ready", "path": str(path)})
-        except Exception as e:
-            logger.exception("install failed")
-            await queue.put({"phase": "error", "message": str(e)})
-        finally:
-            await queue.put({"phase": "_eof"})
-
-    asyncio.create_task(runner())
+    if inst.last:
+        queue.put_nowait(inst.last)
+    inst.queues.append(queue)
 
     async def event_gen() -> AsyncIterator[dict]:
-        while True:
-            evt = await queue.get()
-            if evt.get("phase") == "_eof":
-                yield {"event": "done", "data": json.dumps({"engine": engine_id})}
-                return
-            yield {"event": evt.get("phase", "progress"), "data": json.dumps(evt)}
+        try:
+            while True:
+                evt = await queue.get()
+                if evt.get("phase") == "_eof":
+                    yield {"event": "done", "data": json.dumps({"engine": engine_id})}
+                    return
+                yield {"event": evt.get("phase", "progress"), "data": json.dumps(evt)}
+        finally:
+            inst.queues.remove(queue)
 
     return EventSourceResponse(event_gen())
+
+
+class _Install:
+    """Una instalación en marcha y quien la está mirando (cero, una o varias vistas)."""
+
+    def __init__(self) -> None:
+        self.last: dict | None = None
+        self.queues: list[asyncio.Queue[dict]] = []
+        self.task: asyncio.Task | None = None
+
+    async def emit(self, evt: dict) -> None:
+        self.last = evt
+        for q in self.queues:
+            q.put_nowait(evt)
+
+
+_INSTALLS: dict[str, _Install] = {}
+
+
+async def _run_install(engine_id: str, inst: _Install) -> None:
+    try:
+        path = await binary_manager.install_llamacpp(progress=inst.emit)
+        await inst.emit({"phase": "ready", "path": str(path)})
+    except Exception as e:
+        logger.exception("install failed")
+        await inst.emit({"phase": "error", "message": str(e)})
+    finally:
+        _INSTALLS.pop(engine_id, None)
+        await inst.emit({"phase": "_eof"})
 
 
 class EngineLogs(BaseModel):

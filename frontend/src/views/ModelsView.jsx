@@ -50,7 +50,7 @@ export default function ModelsView({ onNavigate }) {
       setSearchDirs(d);
       setExtraInput((d.extra || []).join("\n"));
     } catch (e) {
-      toast.error(humanizeError(e, t("models.toast.scanLocalError")));
+      toast.error(humanizeError(e, t, t("models.toast.scanLocalError")));
     } finally {
       setLocalLoading(false);
     }
@@ -63,7 +63,7 @@ export default function ModelsView({ onNavigate }) {
       await refreshLocal();
       toast.success(t("models.toast.dirsSaved"));
     } catch (e) {
-      toast.error(humanizeError(e, t("models.toast.dirsSaveError")));
+      toast.error(humanizeError(e, t, t("models.toast.dirsSaveError")));
     }
   };
 
@@ -71,7 +71,7 @@ export default function ModelsView({ onNavigate }) {
     api
       .listEngines()
       .then(setEngines)
-      .catch((e) => toast.error(humanizeError(e, t("models.toast.enginesError"))));
+      .catch((e) => toast.error(humanizeError(e, t, t("models.toast.enginesError"))));
     refreshLocal();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -97,7 +97,7 @@ export default function ModelsView({ onNavigate }) {
         .catch((e) => {
           if (cancelled) return;
           setRows([]);
-          toast.error(humanizeError(e, t("models.toast.compatError")));
+          toast.error(humanizeError(e, t, t("models.toast.compatError")));
         })
         .finally(() => {
           if (!cancelled) setLoading(false);
@@ -126,7 +126,7 @@ export default function ModelsView({ onNavigate }) {
       const techniques = res.techniques || [];
       setOptimal({ modelId, config: cfg, techniques });
     } catch (e) {
-      setOptimizeError(t("models.optimize.error", { model: modelId, reason: humanizeError(e) }));
+      setOptimizeError(t("models.optimize.error", { model: modelId, reason: humanizeError(e, t) }));
     } finally {
       setOptimizing(null);
     }
@@ -292,7 +292,7 @@ export default function ModelsView({ onNavigate }) {
       {tab === "catalog" && (
       <div className="space-y-6 p-8">
         <Card title={t("models.config.title")}>
-          <div className="grid gap-4 md:grid-cols-5">
+          <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
             <Field label={t("models.config.engine")}>
               <Select value={engine} onChange={(e) => setEngine(e.target.value)}>
                 {engines.map((e) => (

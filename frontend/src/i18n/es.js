@@ -36,6 +36,26 @@ export const es = {
     back: "Volver",
     closeNotification: "Cerrar notificación",
   },
+  errors: {
+    offline: "No se pudo conectar con el backend (localhost:7777). ¿Está arrancado?",
+    internal: "Error interno del backend. Revisa sus logs.",
+    rejected: "Petición rechazada (HTTP {code}).",
+    generic: "Algo salió mal",
+    benchmarkRunning: "Hay un benchmark en marcha. Detenlo o espera a que termine.",
+    sweepRunning: "Hay un barrido de cuantizaciones en marcha. Detenlo o espera a que termine.",
+    measurementRunning: "Hay una medida de calidad en marcha. Cancélala o espera a que termine.",
+    modelServed: "Hay un modelo servido. Detenlo antes en Serve / MCP.",
+    perplexityMissing: "Falta llama-perplexity. Instala antes el motor llama.cpp desde Motores.",
+    moduleDisabled: "El módulo «{name}» está apagado. Enciéndelo en Módulos.",
+  },
+  runStatus: {
+    running: "en curso",
+    done: "completado",
+    error: "error",
+    cancelled: "cancelado",
+    interrupted: "interrumpido",
+    unknown: "desconocido",
+  },
   compat: {
     label: {
       ok: "100% GPU",
@@ -75,6 +95,15 @@ export const es = {
     benchmarkRunning: "Benchmark en curso",
     viewLoadError: "No se pudo cargar esta vista.",
     backendStatus: "backend",
+    connection: {
+      checking: "conectando",
+      offline: "sin conexión",
+    },
+    connecting: {
+      title: "Conectando con el backend…",
+      body: "Al abrir la app puede tardar unos segundos.",
+      offline: "El backend (localhost:7777) no contesta todavía. La vista aparecerá en cuanto responda.",
+    },
     docker: "Docker {version}",
     noDocker: "sin Docker",
     dockerUnavailable: "Docker no disponible",

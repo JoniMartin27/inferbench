@@ -8,6 +8,7 @@ import platform
 import re
 import shutil
 import subprocess
+from collections.abc import Sequence
 from functools import lru_cache
 from typing import Literal
 
@@ -16,6 +17,9 @@ from loguru import logger
 from pydantic import BaseModel
 
 GpuVendor = Literal["nvidia", "amd", "apple", "intel", "unknown"]
+
+# Parte de la RAM unificada que la GPU de un Mac puede usar.
+APPLE_GPU_RAM_FRACTION = 0.7
 
 
 class GPUInfo(BaseModel):
@@ -42,6 +46,11 @@ class HardwareInfo(BaseModel):
     ram_available_gb: float
     gpus: list[GPUInfo]
     primary_vram_gb: float  # vram de la GPU principal (0 si CPU-only)
+
+    @property
+    def unified_memory(self) -> bool:
+        """La VRAM sale de la misma RAM (Apple Silicon): no se pueden sumar."""
+        return bool(self.gpus) and self.gpus[0].vendor == "apple"
 
 
 def _cpu_freq_mhz() -> float | None:
@@ -184,9 +193,10 @@ def _detect_apple() -> list[GPUInfo]:
         # Nombre del chip
         name_match = re.search(r"Chipset Model:\s*(.+)", text)
         name = name_match.group(1).strip() if name_match else "Apple GPU"
-        # En Apple Silicon la VRAM efectiva = RAM unificada (con overhead).
-        ram_gb = round(psutil.virtual_memory().total / (1024**3), 2)
-        return [GPUInfo(vendor="apple", name=name, vram_gb=ram_gb, index=0)]
+        # Memoria unificada: Metal solo deja a la GPU una parte de la RAM (~70 %).
+        ram_gb = psutil.virtual_memory().total / (1024**3)
+        vram_gb = round(ram_gb * APPLE_GPU_RAM_FRACTION, 2)
+        return [GPUInfo(vendor="apple", name=name, vram_gb=vram_gb, index=0)]
     except Exception as e:
         logger.debug(f"system_profiler probe failed: {e}")
         return []
@@ -208,15 +218,27 @@ def _detect_static() -> tuple[CPUInfo, tuple[GPUInfo, ...]]:
     return cpu, tuple(gpus)
 
 
+def _primary_gpu(gpus: Sequence[GPUInfo]) -> GPUInfo | None:
+    """La GPU con la que se planifica: la NVIDIA con más VRAM y, si no hay, la mayor.
+
+    NVIDIA va delante porque los motores se ejecutan con CUDA. Es también la única
+    fuente de verdad de qué tarjeta miran las lecturas de memoria libre.
+    """
+    candidatas = [g for g in gpus if g.vendor == "nvidia"] or list(gpus)
+    return max(candidatas, key=lambda g: g.vram_gb, default=None)
+
+
 def detect_hardware() -> HardwareInfo:
-    """Detecta CPU, RAM y todas las GPUs disponibles (CPU/GPU cacheados)."""
+    """Detecta CPU, RAM y todas las GPUs disponibles (CPU/GPU cacheados).
+
+    La GPU principal va SIEMPRE la primera de `gpus` (la UI enseña `gpus[0]`).
+    """
     cpu, gpus_t = _detect_static()
-    gpus = list(gpus_t)
+    primary = _primary_gpu(gpus_t)
+    gpus = [primary, *(g for g in gpus_t if g is not primary)] if primary else []
     vm = psutil.virtual_memory()
     ram_gb = round(vm.total / (1024**3), 2)
     ram_avail = round(vm.available / (1024**3), 2)
-
-    primary_vram = gpus[0].vram_gb if gpus else 0.0
 
     return HardwareInfo(
         os=platform.system(),
@@ -225,7 +247,7 @@ def detect_hardware() -> HardwareInfo:
         ram_gb=ram_gb,
         ram_available_gb=ram_avail,
         gpus=gpus,
-        primary_vram_gb=primary_vram,
+        primary_vram_gb=primary.vram_gb if primary else 0.0,
     )
 
 
@@ -242,7 +264,11 @@ _nvml: dict = {"handle": None, "dead": False}
 
 
 def _nvml_handle():
-    """Handle de la GPU 0 con NVML inicializado una sola vez. None si no hay NVIDIA/pynvml."""
+    """Handle de la GPU principal con NVML inicializado una sola vez.
+
+    Es la misma tarjeta que `primary_vram_gb`: medir la libre de otra daría un presupuesto
+    que no tiene nada que ver con el plan. None si no hay NVIDIA/pynvml.
+    """
     if _nvml["handle"] is not None:
         return _nvml["handle"]
     if _nvml["dead"]:
@@ -250,8 +276,12 @@ def _nvml_handle():
     try:
         import pynvml  # type: ignore
 
-        pynvml.nvmlInit()  # idempotente (refcount); no hacemos shutdown — el proceso lo limpia
-        _nvml["handle"] = pynvml.nvmlDeviceGetHandleByIndex(0)
+        gpu = _primary_gpu(_detect_static()[1])
+        if gpu is None or gpu.vendor != "nvidia":
+            _nvml["dead"] = True
+            return None
+        pynvml.nvmlInit()  # idempotente (refcount); sin shutdown: el proceso lo limpia
+        _nvml["handle"] = pynvml.nvmlDeviceGetHandleByIndex(gpu.index)
         return _nvml["handle"]
     except Exception:
         _nvml["dead"] = True  # no reintentar en cada llamada
@@ -271,7 +301,7 @@ def _nvml_mem():
 
 
 def gpu_memory_gb() -> tuple[float, float]:
-    """(libre, total) de la GPU 0 en GiB, en vivo. (0, 0) si no hay NVIDIA/pynvml."""
+    """(libre, total) de la GPU principal en GiB, en vivo. (0, 0) si no hay NVIDIA/pynvml."""
     mem = _nvml_mem()
     if mem is None:
         return 0.0, 0.0
@@ -279,7 +309,7 @@ def gpu_memory_gb() -> tuple[float, float]:
 
 
 def gpu_used_gb() -> float:
-    """VRAM usada de la GPU 0 en GiB (para el pico durante un benchmark). 0 si no hay NVIDIA."""
+    """VRAM usada de la GPU principal en GiB (para el pico durante un benchmark). 0 si no hay NVIDIA."""
     mem = _nvml_mem()
     return round(mem.used / (1024**3), 2) if mem is not None else 0.0
 

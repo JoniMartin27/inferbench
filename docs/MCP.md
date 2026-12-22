@@ -49,7 +49,7 @@ Server: **`inferbench`**. Tools disponibles:
 | `serve_model(model_id, quant=None, engine="llamacpp")` | `POST /api/serve/load` + poll `GET /api/serve/status` | Empieza a servir un modelo de forma residente; espera (poll cada ~2 s, timeout ~300 s) hasta `ready`/`error`. Devuelve el estado final con `endpoint` y el `quant` elegido. Con `quant=None` el optimizador elige la cuantización óptima. |
 | `serve_status()` | `GET /api/serve/status` | Estado del slot servido (fase, modelo, quant, contexto, endpoint, progreso). |
 | `chat(prompt, max_tokens=512, temperature=0.7)` | `POST /api/serve/chat` | Manda un prompt al modelo servido (texto) y devuelve el texto. Falla con error claro si no hay modelo en fase `ready`. |
-| `generate_image(prompt, steps=20, width=512, height=512, seed=-1, negative_prompt="")` | `POST /api/serve/generate` | Genera una imagen con el modelo de **imagen** servido. **Devuelve la imagen** (como `ImageContent` del SDK MCP, para que el cliente la **muestre**) + una línea con seed y tiempo. Falla con error claro si no hay un modelo de imagen en fase `ready` (HTTP 409). |
+| `generate_image(prompt, steps=None, width=None, height=None, seed=-1, negative_prompt="", cfg_scale=None)` | `POST /api/serve/generate` | Genera una imagen con el modelo de **imagen** servido. **Devuelve la imagen** (como `ImageContent` del SDK MCP, para que el cliente la **muestre**) + una línea con seed y tiempo. Falla con error claro si no hay un modelo de imagen en fase `ready` (HTTP 409). |
 | `stop_model()` | `POST /api/serve/unload` | Para el motor servido y libera la VRAM. |
 
 > `recommend_models`, `list_models` y `get_hardware` **reusan endpoints existentes** del
@@ -85,7 +85,8 @@ stop_model()                                    → libera VRAM
 
 `serve_model` arranca el binario correcto según la **modalidad** del modelo del catálogo
 (stable-diffusion.cpp para imagen, llama.cpp para texto). Con un modelo de imagen servido,
-usa `generate_image` (no `chat`). Más en **[docs/IMAGE.md](IMAGE.md)**.
+usa `generate_image` (no `chat`). Los parámetros que no pases (`steps`, `cfg_scale`, tamaño)
+son los propios del modelo: los destilados necesitan 4 pasos, no 20. Más en **[docs/IMAGE.md](IMAGE.md)**.
 
 ---
 
@@ -113,7 +114,7 @@ El backend monta la app MCP HTTP bajo **`/mcp`** dentro del propio FastAPI
 (`mcp.streamable_http_app()`). La URL es:
 
 ```
-http://localhost:7777/mcp
+http://127.0.0.1:7777/mcp
 ```
 
 Aquí no hace falta lanzar nada aparte: si InferBench está abierto, el endpoint `/mcp` ya está
@@ -164,7 +165,7 @@ con el mismo bloque que para Claude Desktop.
 Para clientes que soportan MCP sobre HTTP, apunta a:
 
 ```
-http://localhost:7777/mcp
+http://127.0.0.1:7777/mcp
 ```
 
 No requiere `command`/`args`: basta con que InferBench esté abierto.
@@ -197,7 +198,7 @@ menú lateral, y sus reglas son estas:
 
 ## Troubleshooting
 
-### "InferBench no está abierto: arranca la app InferBench y reintenta."
+### "InferBench is not running: open the InferBench app and try again"
 
 El transporte **stdio** no arranca ningún motor: hace de proxy al backend HTTP en
 `:7777`. Si lanzas el server MCP (Claude Desktop / Cursor) **sin la app InferBench abierta**,
@@ -244,4 +245,4 @@ La tool hace poll hasta ~300 s; si tu modelo es muy grande, sírvelo primero des
 - [README — sección Serve / MCP](../README.md#serve--mcp)
 - [docs/IMAGE.md](IMAGE.md) — generación de imagen (modelos, VRAM, FLUX, troubleshooting)
 - [Model Context Protocol](https://modelcontextprotocol.io/)
-- [CLAUDE.md](../CLAUDE.md) — convenciones de desarrollo
+- [AGENTS.md](../AGENTS.md): convenciones de desarrollo

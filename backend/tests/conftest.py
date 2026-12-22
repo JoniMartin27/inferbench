@@ -39,6 +39,9 @@ import pytest
 _DIR_ARNES = Path(tempfile.mkdtemp(prefix="inferbench-tests-"))
 os.environ["INFERBENCH_DB_PATH"] = str(_DIR_ARNES / "arnes.sqlite")
 
+# Las runs de mentira no se exportan al lookspan de verdad de quien pase la batería.
+os.environ.pop("LOOKSPAN_ENDPOINT", None)
+
 import db as _db  # noqa: E402  (el orden es load-bearing: el entorno va primero)
 
 
@@ -129,3 +132,18 @@ def _la_bd_del_arnes_no_es_la_real():
     ), f"el engine de `db` apunta a la BD real: {_db._engine.url}"
     _db.init_db()
     yield
+
+
+@pytest.fixture(autouse=True)
+def _ningun_motor_de_verdad(monkeypatch):
+    """Un test que falle puede llegar hasta el arranque: que no cargue un modelo en la GPU."""
+    from core import native_runtime
+
+    real = native_runtime.start
+
+    def start(engine_id, *, exe, **kw):
+        nombre = Path(exe).stem.lower()
+        assert not nombre.startswith(("llama", "sd-", "ollama")), f"el test arranca {exe}"
+        return real(engine_id, exe=exe, **kw)
+
+    monkeypatch.setattr(native_runtime, "start", start)

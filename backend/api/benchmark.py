@@ -15,7 +15,7 @@ from sse_starlette.sse import EventSourceResponse
 from pydantic import BaseModel, Field
 
 from core import lookspan
-from core.benchmark import BenchmarkRequest, BenchmarkRunner
+from core.benchmark import SECRETOS, API_ENGINES, BenchmarkRequest, BenchmarkRunner
 from core.hardware import detect_hardware
 from db import BenchmarkResult, BenchmarkRun, get_session
 from modules import state as module_state
@@ -31,12 +31,14 @@ _MAX_RUNNERS = 100
 # Un solo motor/puerto físico por engine_id (un llama-server en :8080, un contenedor
 # inferbench-<engine>, etc.). Si dos runs del MISMO motor corren a la vez se pisan el
 # arranque y las métricas se atribuyen al modelo equivocado (rompe la regla "no datos
-# inventados"). Serializamos por engine_id con un lock; runs de motores DISTINTOS sí van
-# en paralelo. Los sweeps ya eran secuenciales, así que el lock no los bloquea entre sí.
+# inventados"). Serializamos con un lock; las APIs sí van en paralelo con lo demás. Los sweeps ya eran secuenciales, así que el lock no los bloquea entre sí.
 _ENGINE_LOCKS: dict[str, asyncio.Lock] = {}
 
 
 def _engine_lock(engine: str) -> asyncio.Lock:
+    # Todos los motores locales comparten turno: aunque usen puertos distintos, usan la misma
+    # GPU, y dos mediciones a la vez se reparten la tarjeta y salen las dos falseadas.
+    engine = engine if engine in API_ENGINES else "local"
     lock = _ENGINE_LOCKS.get(engine)
     if lock is None:
         lock = asyncio.Lock()
@@ -45,16 +47,31 @@ def _engine_lock(engine: str) -> asyncio.Lock:
 
 
 def _prune_runners() -> None:
-    while len(_RUNNERS) > _MAX_RUNNERS:
-        _RUNNERS.pop(next(iter(_RUNNERS)), None)
+    # Nunca una en marcha: sin su runner no se puede parar ni volver a mirar.
+    acabados = [k for k in _RUNNERS if k not in _ACTIVE]
+    for k in acabados[: max(0, len(_RUNNERS) - _MAX_RUNNERS)]:
+        _RUNNERS.pop(k, None)
+
+
+# asyncio solo guarda referencias débiles a las tareas: sin esto, el recolector puede
+# llevarse una medición a medias.
+_TASKS: set[asyncio.Task] = set()
+
+
+def _launch(coro) -> None:
+    def _fin(t: asyncio.Task) -> None:
+        _TASKS.discard(t)
+        if not t.cancelled() and t.exception():
+            logger.error(f"benchmark task failed: {t.exception()}")
+
+    task = asyncio.create_task(coro)
+    _TASKS.add(task)
+    task.add_done_callback(_fin)
 
 
 @router.post("/run")
 async def start_run(req: BenchmarkRequest) -> dict[str, str]:
     runner = BenchmarkRunner(req)
-    _RUNNERS[runner.run_id] = runner
-    _prune_runners()
-
     # Persistir registro de la run
     with get_session() as s:
         s.add(
@@ -63,15 +80,64 @@ async def start_run(req: BenchmarkRequest) -> dict[str, str]:
                 ts=int(time.time()),
                 engine=req.engine,
                 hw_json=detect_hardware().model_dump_json(),
-                opts_json=req.model_dump_json(exclude={"api_key"}),
+                opts_json=req.model_dump_json(exclude=SECRETOS),
                 notes=req.notes,
                 status="running",
             )
         )
         s.commit()
 
-    asyncio.create_task(_run_and_persist(runner))
+    _RUNNERS[runner.run_id] = runner
+    _ACTIVE.add(runner.run_id)
+    _prune_runners()
+    _launch(_run_and_persist(runner))
     return {"run_id": runner.run_id}
+
+
+class ActiveRun(BaseModel):
+    run_id: str
+    engine: str
+    model: str
+    quant: str
+    prompts: list[str]
+
+
+class SweepRunRef(BaseModel):
+    run_id: str
+    quant: str
+
+
+class SweepState(BaseModel):
+    id: str
+    queue: list[str]
+    runs: list[SweepRunRef] = Field(default_factory=list)
+    current: str | None = None
+    cancelled: bool = False
+    completed: bool = False
+
+
+class ActiveRuns(BaseModel):
+    runs: list[ActiveRun]
+    sweep: SweepState | None = None
+
+
+@router.get("/active")
+async def active_runs() -> ActiveRuns:
+    """Ejecuciones en marcha o en cola, para volver a engancharse a ellas tras recargar."""
+    return ActiveRuns(
+        runs=[
+            ActiveRun(
+                run_id=k,
+                engine=r.req.engine,
+                model=r.req.model,
+                quant=r.req.quant,
+                prompts=r.req.prompts,
+            )
+            for k, r in _RUNNERS.items()
+            if k in _ACTIVE
+        ],
+        sweep=next((s for s in _SWEEPS.values() if not s.completed), None),
+    )
 
 
 def _merge_resolved_opts(opts_json: str | None, resolved: dict[str, Any]) -> str | None:
@@ -102,6 +168,15 @@ def _merge_resolved_opts(opts_json: str | None, resolved: dict[str, Any]) -> str
 _ACTIVE: set[str] = set()
 
 
+def cancel_all() -> None:
+    """Para todo lo que haya en marcha o en cola (al cerrar la app)."""
+    for sweep in _SWEEPS.values():
+        sweep.cancelled = True
+    for k in list(_ACTIVE):
+        if runner := _RUNNERS.get(k):
+            runner.cancel()
+
+
 def active_work() -> str | None:
     """Motivo por el que el módulo de benchmark no se puede apagar ahora, o None.
 
@@ -119,8 +194,33 @@ async def _run_and_persist(runner: BenchmarkRunner) -> None:
     _ACTIVE.add(runner.run_id)
     try:
         await _run_and_persist_inner(runner)
+    except BaseException as e:
+        # Una fila en `running` sin nadie detrás se queda "en curso" para siempre.
+        with get_session() as s:
+            run = s.get(BenchmarkRun, runner.run_id)
+            if run and run.status == "running":
+                run.status = "error"
+                run.error = str(e) or type(e).__name__
+                s.add(run)
+                s.commit()
+        await runner.emit({"type": "_eof"})
+        raise
     finally:
         _ACTIVE.discard(runner.run_id)
+
+
+async def _wait_turn(lock: asyncio.Lock, runner: BenchmarkRunner) -> bool:
+    """Espera turno para el motor. False si el usuario para la run mientras espera."""
+    turno = asyncio.create_task(lock.acquire())
+    parar = asyncio.create_task(runner.cancelled.wait())
+    try:
+        await asyncio.wait({turno, parar}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        parar.cancel()
+        if not turno.done():
+            turno.cancel()
+    await asyncio.gather(turno, return_exceptions=True)
+    return not turno.cancelled()
 
 
 async def _run_and_persist_inner(runner: BenchmarkRunner) -> None:
@@ -130,17 +230,22 @@ async def _run_and_persist_inner(runner: BenchmarkRunner) -> None:
             {
                 "type": "log",
                 "level": "info",
-                "text": f"Engine {runner.req.engine} is busy with another run; waiting for its turn…",
+                "text": "Another benchmark is running; waiting for its turn…",
             }
         )
-    async with lock:
+    turno = await _wait_turn(lock, runner)
+    try:
         started = time.time()
-        await runner.run()
+        await runner.run()  # si se paró esperando turno, termina sin tocar el motor
         ended = time.time()
+    finally:
+        if turno:
+            lock.release()
     with get_session() as s:
         run = s.get(BenchmarkRun, runner.run_id)
         if run:
-            run.status = "done"
+            run.status = runner.outcome if runner.outcome != "running" else "done"
+            run.error = runner.error
             run.opts_json = _merge_resolved_opts(run.opts_json, runner.resolved_opts)
             s.add(run)
         for r in runner.results:
@@ -168,20 +273,6 @@ class SweepRequest(BaseModel):
 
     base: BenchmarkRequest
     quants: list[str] = Field(min_length=1)
-
-
-class SweepRunRef(BaseModel):
-    run_id: str
-    quant: str
-
-
-class SweepState(BaseModel):
-    id: str
-    queue: list[str]
-    runs: list[SweepRunRef] = Field(default_factory=list)
-    current: str | None = None
-    cancelled: bool = False
-    completed: bool = False
 
 
 class StartSweepResponse(BaseModel):
@@ -213,8 +304,6 @@ async def start_sweep(req: SweepRequest) -> StartSweepResponse:
                     break
                 sub_req = req.base.model_copy(update={"quant": quant})
                 runner = BenchmarkRunner(sub_req)
-                _RUNNERS[runner.run_id] = runner
-                _prune_runners()
                 state.current = runner.run_id
                 state.runs.append(SweepRunRef(run_id=runner.run_id, quant=quant))
                 with get_session() as s:
@@ -224,18 +313,23 @@ async def start_sweep(req: SweepRequest) -> StartSweepResponse:
                             ts=int(time.time()),
                             engine=sub_req.engine,
                             hw_json=detect_hardware().model_dump_json(),
-                            opts_json=sub_req.model_dump_json(exclude={"api_key"}),
+                            opts_json=sub_req.model_dump_json(exclude=SECRETOS),
                             notes=f"[sweep {sweep_id}] {sub_req.notes}".strip(),
                             status="running",
                         )
                     )
                     s.commit()
+                _RUNNERS[runner.run_id] = runner
+                _ACTIVE.add(runner.run_id)
+                _prune_runners()
                 await _run_and_persist(runner)
         finally:
             state.current = None
             state.completed = True
+            for ref in state.runs:
+                _ACTIVE.discard(ref.run_id)
 
-    asyncio.create_task(runner_loop())
+    _launch(runner_loop())
     return StartSweepResponse(sweep_id=sweep_id, runs_planned=len(req.quants))
 
 
@@ -266,6 +360,9 @@ async def stop_run(run_id: str) -> dict[str, str | bool]:
     if runner:
         runner.cancel()
         return {"run_id": run_id, "cancelled": True}
+    if run_id in _ACTIVE:
+        # Ya ha terminado de medir y está guardando los resultados: no hay nada que parar.
+        return {"run_id": run_id, "cancelled": False}
 
     # No está en memoria. Antes esto era un 404 seco, y ahí estaba la trampa: una run que
     # quedó marcada `running` en la base de datos (backend caído, app cerrada a mitad) se
@@ -283,25 +380,52 @@ async def stop_run(run_id: str) -> dict[str, str | bool]:
     raise HTTPException(404, f"Unknown or already finished run_id: {run_id}")
 
 
+def _resumen(runner: BenchmarkRunner) -> list[dict[str, Any]]:
+    """Vacía los eventos atrasados y los sustituye por el estado actual."""
+    finales = []
+    while not runner.queue.empty():
+        evt = runner.queue.get_nowait()
+        if evt.get("type") in ("done", "_eof"):
+            finales.append(evt)
+    for evt in finales:
+        runner.queue.put_nowait(evt)
+    return [
+        {"type": "start", "run_id": runner.run_id, "total": runner.total},
+        *({"type": "result", "result": r.model_dump()} for r in runner.results),
+    ]
+
+
 @router.get("/{run_id}/stream")
-async def stream_run(run_id: str) -> EventSourceResponse:
+async def stream_run(run_id: str, resume: bool = False) -> EventSourceResponse:
+    """Eventos de la ejecución. Con `resume`, empieza con lo que ya se sabe de ella (total y
+    resultados) en vez de con los eventos atrasados: es lo que pide la UI al recargar."""
     runner = _RUNNERS.get(run_id)
     if not runner:
         raise HTTPException(404, f"Unknown run_id: {run_id}")
 
     async def event_gen() -> AsyncIterator[dict[str, Any]]:
+        acabado = False
         try:
+            if resume:
+                for evt in _resumen(runner):
+                    yield {"event": evt["type"], "data": json.dumps(evt)}
             while True:
                 try:
                     evt = await asyncio.wait_for(runner.queue.get(), timeout=600.0)
                 except asyncio.TimeoutError:
+                    if run_id in _ACTIVE:
+                        continue  # descarga larga o esperando turno: sigue viva
                     yield {"event": "error", "data": json.dumps({"error": "stream timeout"})}
                     return
                 if evt.get("type") == "_eof":
+                    acabado = True
                     yield {"event": "done", "data": json.dumps({"run_id": run_id})}
                     return
                 yield {"event": evt.get("type", "message"), "data": json.dumps(evt)}
         finally:
-            _RUNNERS.pop(run_id, None)
+            # Cerrar el stream (recargar, cambiar de vista) no termina la ejecución: si se
+            # olvidara el runner aquí, ya no habría forma de pararla.
+            if acabado or run_id not in _ACTIVE:
+                _RUNNERS.pop(run_id, None)
 
     return EventSourceResponse(event_gen())

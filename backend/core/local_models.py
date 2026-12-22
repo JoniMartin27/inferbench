@@ -16,14 +16,20 @@ from . import gguf_reader
 KNOWN_DIRS: list[Path] = []
 
 
-def _add_if_exists(p: Path) -> None:
-    if p and p.exists() and p.is_dir():
-        KNOWN_DIRS.append(p)
-
-
-# Inicialización: poblar dirs conocidos según OS
 def _init_dirs() -> None:
-    KNOWN_DIRS.clear()
+    """Rellena `KNOWN_DIRS` con las carpetas conocidas que existen AHORA.
+
+    Se repite en cada escaneo (son unos pocos `stat`): en un usuario nuevo la carpeta de
+    modelos no existe hasta la primera descarga, y con una sola pasada al importar ese
+    modelo no aparecía hasta reiniciar. La lista se sustituye de una vez porque los
+    escaneos corren en hilos.
+    """
+    dirs: list[Path] = []
+
+    def _add_if_exists(p: Path) -> None:
+        if p.is_dir():
+            dirs.append(p)
+
     home = Path.home()
     appdata = Path(os.environ["APPDATA"]) if os.name == "nt" and "APPDATA" in os.environ else None
     localappdata = (
@@ -64,6 +70,8 @@ def _init_dirs() -> None:
         _add_if_exists(home / dir_name / "models")
         _add_if_exists(home / dir_name / "gguf")
         _add_if_exists(home / dir_name / "LLM")
+
+    KNOWN_DIRS[:] = dirs
 
 
 _init_dirs()
@@ -224,7 +232,10 @@ def get_extra_dirs_file() -> Path:
 # lleva mtime y tamaño, de modo que un fichero reemplazado se vuelve a leer solo.
 #
 # Se persiste a disco para que el arranque en frío (abrir la app) tampoco pague los 5,7 s.
-_CACHE_VERSION = 1
+#
+# Sube la versión cuando cambie lo que se extrae de la cabecera: si no, los ficheros ya
+# vistos conservan los valores antiguos. v2: campos por capa que vienen como array.
+_CACHE_VERSION = 2
 _meta_cache: dict[str, dict] | None = None
 _meta_cache_lock = threading.Lock()
 _meta_cache_dirty = False
@@ -320,6 +331,7 @@ def set_extra_dirs(dirs: list[str]) -> list[Path]:
 
 
 def all_search_dirs() -> list[Path]:
+    _init_dirs()
     return list({d.resolve(): d for d in KNOWN_DIRS + get_extra_dirs()}.values())
 
 

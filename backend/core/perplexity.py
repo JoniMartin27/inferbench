@@ -22,6 +22,7 @@ ideal teórico: inferbench mide lo que tienes, no lo que debería haber.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import os
@@ -293,31 +294,89 @@ async def _ejecutar(args: list[str], al_avanzar=None) -> tuple[int, str]:
     trozos: list[str] = []
     ultimo = -1
     assert proc.stdout is not None
-    while True:
-        linea = await proc.stdout.readline()
-        if not linea:
-            break
-        texto = linea.decode("utf-8", errors="replace")
-        trozos.append(texto)
-        if al_avanzar:
-            nums = _chunks_vistos(texto)
-            if nums:
-                n = max(nums)
-                if n > ultimo:
-                    ultimo = n
-                    al_avanzar(n)
-    await proc.wait()
+    try:
+        while True:
+            linea = await proc.stdout.readline()
+            if not linea:
+                break
+            texto = linea.decode("utf-8", errors="replace")
+            trozos.append(texto)
+            if al_avanzar:
+                nums = _chunks_vistos(texto)
+                if nums:
+                    n = max(nums)
+                    if n > ultimo:
+                        ultimo = n
+                        al_avanzar(n)
+        await proc.wait()
+    finally:
+        # Cancelar la tarea no mata al hijo: seguiría minutos ocupando VRAM y CPU.
+        if proc.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+            await proc.wait()
     return proc.returncode or 0, "".join(trozos)
 
 
+def _firma(ruta: Path) -> str:
+    """Tamaño y fecha de un fichero: cambia si lo reemplazan. Vacía si no existe."""
+    try:
+        st = ruta.stat()
+    except OSError:
+        return ""
+    return f"{st.st_size}:{st.st_mtime_ns}"
+
+
 def _clave_base(modelo: Path, corpus: Path, ctx: int, chunks: int) -> Path:
-    """Los logits de referencia se cachean: recalcularlos es la mitad del coste total."""
+    """Dónde se cachean los logits de referencia (recalcularlos cuesta minutos).
+
+    La clave lleva todo lo que los invalida: el modelo, el corpus, los parámetros y el
+    propio binario, porque otra versión de llama.cpp puede cambiar el formato del fichero.
+    """
     h = hashlib.sha256()
     h.update(str(modelo.resolve()).encode())
-    h.update(str(modelo.stat().st_size).encode())
+    h.update(_firma(modelo).encode())
+    h.update(_firma(binario()).encode())
     h.update(corpus.read_bytes())
     h.update(f"{ctx}:{chunks}".encode())
     return _dir_logits() / f"{h.hexdigest()[:16]}.dat"
+
+
+def _ficha_logits(destino: Path) -> Path:
+    """La medida de la referencia, guardada junto a sus logits."""
+    return destino.with_suffix(".json")
+
+
+def _referencia_cacheada(destino: Path) -> MedidaCuant | None:
+    """La medida guardada si los logits siguen enteros, o None si hay que recalcular.
+
+    La ficha se escribe la última y anota el tamaño de los logits: sin ella, o si el tamaño
+    no coincide, el fichero puede estar a medias y no vale.
+    """
+    try:
+        ficha = json.loads(_ficha_logits(destino).read_text(encoding="utf-8"))
+        if destino.stat().st_size != ficha["bytes"]:
+            return None
+        medida = MedidaCuant(**ficha["medida"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return None if medida.error or medida.ppl is None else medida
+
+
+def _guardar_logits(temporal: Path, destino: Path, medida: MedidaCuant) -> None:
+    """Publica los logits recién calculados: primero el fichero entero, luego su ficha."""
+    ficha = _ficha_logits(destino)
+    ficha.unlink(missing_ok=True)
+    tam = temporal.stat().st_size
+    os.replace(temporal, destino)
+    ficha_tmp = ficha.with_suffix(".json.tmp")
+    ficha_tmp.write_text(json.dumps({"bytes": tam, "medida": medida.dict()}), encoding="utf-8")
+    os.replace(ficha_tmp, ficha)
+
+
+# Una referencia cada vez: dos medidas a la vez del mismo modelo escribirían el mismo
+# temporal. La segunda espera y se encuentra los logits ya hechos.
+_CERROJO_REFERENCIA = asyncio.Lock()
 
 
 async def medir_referencia(
@@ -329,9 +388,37 @@ async def medir_referencia(
     ngl: int = 0,
     al_avanzar=None,
 ) -> tuple[Path, MedidaCuant]:
-    """Corre la referencia y guarda sus logits para poder comparar contra ellos."""
+    """Corre la referencia y guarda sus logits para poder comparar contra ellos.
+
+    Si ya se midió con los mismos parámetros se reutilizan los logits y su medida, sin
+    volver a ejecutar nada (`segundos` es entonces lo que costó la medida original).
+    """
     corpus = corpus or corpus_por_defecto()
-    destino = _clave_base(modelo, corpus, ctx, chunks)
+    async with _CERROJO_REFERENCIA:
+        destino = _clave_base(modelo, corpus, ctx, chunks)
+        cacheada = _referencia_cacheada(destino)
+        if cacheada is not None:
+            logger.info(f"logits de referencia reutilizados: {destino.name}")
+            if al_avanzar and cacheada.chunks:
+                al_avanzar(cacheada.chunks)
+            return destino, cacheada
+        return destino, await _calcular_referencia(
+            modelo, destino, corpus=corpus, ctx=ctx, chunks=chunks, ngl=ngl, al_avanzar=al_avanzar
+        )
+
+
+async def _calcular_referencia(
+    modelo: Path,
+    destino: Path,
+    *,
+    corpus: Path,
+    ctx: int,
+    chunks: int,
+    ngl: int,
+    al_avanzar=None,
+) -> MedidaCuant:
+    """Ejecuta la referencia escribiendo en un temporal que solo se publica si acaba bien."""
+    temporal = destino.with_suffix(".dat.tmp")
     args = [
         str(binario()),
         "-m",
@@ -343,21 +430,27 @@ async def medir_referencia(
         "-ngl",
         str(ngl),
         "--kl-divergence-base",
-        str(destino),
+        str(temporal),
     ]
     if chunks > 0:
         args += ["--chunks", str(chunks)]
 
-    if destino.exists():
-        logger.info(f"logits de referencia ya cacheados: {destino.name}")
-
     t0 = time.perf_counter()
-    codigo, salida = await _ejecutar(args, al_avanzar)
-    medida = parsear(salida, _quant_del_nombre(modelo), es_referencia=True)
-    medida.segundos = round(time.perf_counter() - t0, 1)
-    if codigo != 0:
-        medida.error = _ultimo_error(salida)
-    return destino, medida
+    try:
+        codigo, salida = await _ejecutar(args, al_avanzar)
+        medida = parsear(salida, _quant_del_nombre(modelo), es_referencia=True)
+        medida.segundos = round(time.perf_counter() - t0, 1)
+        if codigo != 0:
+            medida.error = _ultimo_error(salida)
+        elif not temporal.exists():
+            medida.error = "llama-perplexity finished without writing the reference logits"
+        else:
+            _guardar_logits(temporal, destino, medida)
+        return medida
+    finally:
+        # Fallo o cancelación: los logits a medias pueden ocupar gigas.
+        with contextlib.suppress(OSError):
+            temporal.unlink(missing_ok=True)
 
 
 async def medir_contra(

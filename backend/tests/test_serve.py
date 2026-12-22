@@ -27,6 +27,7 @@ _STATUS_KEYS = {
     "phase",
     "progress",
     "message",
+    "image_defaults",
 }
 
 
@@ -87,9 +88,7 @@ def test_status_serializes_full_contract():
 def test_load_rejects_unknown_model():
     r = client.post("/api/serve/load", json={"model_id": "no-existe-xyz"})
     assert r.status_code == 404
-    assert (
-        "no-existe-xyz" in r.json()["detail"].lower() or "desconocido" in r.json()["detail"].lower()
-    )
+    assert "no-existe-xyz" in r.json()["detail"].lower() or "unknown" in r.json()["detail"].lower()
 
 
 def test_load_rejects_unsupported_engine():
@@ -101,7 +100,7 @@ def test_load_rejects_unsupported_engine():
 def test_chat_without_model_returns_409():
     r = client.post("/api/serve/chat", json={"prompt": "hola"})
     assert r.status_code == 409
-    assert "modelo" in r.json()["detail"].lower()
+    assert "no model is ready" in r.json()["detail"].lower()
 
 
 def test_chat_prompt_shortcut_and_messages_required():

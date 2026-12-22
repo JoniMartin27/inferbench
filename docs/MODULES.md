@@ -11,7 +11,7 @@ responde `503`. Los datos no se tocan; al encenderlo otra vez todo sigue donde e
 
 | Id | Qué hace | Rutas | Necesita | Se puede apagar |
 |---|---|---|---|---|
-| `system` | Salud, hardware y el propio panel | `/api/health`, `/api/hardware`, `/api/modules` | — | No (base) |
+| `system` | Salud, hardware y el propio panel | `/api/health`, `/api/hardware`, `/api/modules`, `/api/system` | — | No (base) |
 | `catalog` | Catálogo, GGUF locales, compatibilidad, recomendaciones | `/api/models`, `/api/optimize` | — | No (base) |
 | `engines` | Instalar, arrancar y parar motores | `/api/engines` | — | No (base) |
 | `benchmark` | Baterías de benchmark y barridos de cuantización | `/api/benchmark` | — | Sí |

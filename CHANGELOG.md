@@ -20,6 +20,52 @@ Todos los cambios notables de InferBench. El formato sigue
   stdio) reciben `503`.
 - Los «Modos / Features» de Ajustes desaparecen. Su preferencia guardada en el navegador se
   traduce sola a módulos apagados la primera vez que arranca la app nueva.
+- **Los motores escuchan solo en este equipo** (`127.0.0.1`). `INFERBENCH_ENGINE_HOST=0.0.0.0`
+  recupera el acceso desde la red.
+- La imagen de Docker de llama.cpp pasa a `ghcr.io/ggml-org/llama.cpp`.
+- Benchmark, medida de calidad y Serve se excluyen entre sí: comparten GPU y a la vez se
+  falseaban. La segunda petición recibe `409` con el motivo.
+- La generación de imagen usa los pasos, el tamaño y la escala propios de cada modelo cuando no
+  se piden otros.
+
+### Corregido
+- Serve ya no acaba en CPU cuando un benchmark ha dejado su motor encendido, y un arranque que se
+  retrasa por una descarga no para la medición que haya empezado mientras tanto.
+- Al reinstalar un motor, una carpeta que no instaló la app se conserva con otro nombre.
+- El scorer de código aprueba soluciones correctas que usan `from __future__`.
+- **TTFT inflado unos 250 ms en Windows**: las conexiones al motor iban por `localhost`, que
+  prueba antes IPv6. Las cifras de TTFT anteriores no son comparables con las nuevas.
+- **Instalar llama.cpp**: funciona con las versiones que hoy se publican (prereleases, `tar.gz`,
+  ARM), verifica el sha256, reintenta los cortes y no deja instalaciones a medias.
+- llama.cpp reciente no arrancaba con `--mlock` ni `--no-mmap`: se usa la opción que entienda
+  cada binario.
+- **El scorer de código funciona en la app instalada**, y su sandbox bloquea procesos, red y
+  escrituras fuera de su carpeta también por las vías indirectas.
+- Una ejecución que falla o se cancela se guarda como `error` o `cancelled` con su motivo, no
+  como `done`. Se puede parar mientras espera turno o mientras arranca el motor.
+- Una ejecución ya no se queda bloqueada si se cierra la vista que la miraba.
+- El motor solo se reutiliza si coinciden el fichero, el proyector y las opciones pedidas.
+- El plan de arranque deja sitio a los expertos de un MoE, recalcula las capas cuando el contexto
+  lo fija el usuario y no usa la VRAM total cuando la GPU está llena.
+- Serve elige una cuantización que exista en el repositorio del modelo.
+- Al cerrar la app se paran los motores y contenedores que arrancó.
+- Los contenedores de TGI y Ollama guardan los modelos entre arranques.
+- **MCP por HTTP** respondía `500` a todo con la versión 2 del SDK, que es la que lleva la app.
+  Además, sus herramientas ya no buscan el backend en el 7777 si está en otro puerto.
+- **La interfaz se reengancha** a lo que esté en marcha (benchmark, barrido, medida de calidad o
+  instalación) al cambiar de vista, recargar o perder la conexión.
+- El progreso de instalar un motor no se veía nunca, y un fallo de instalación pasaba por éxito.
+- «Comparar» distingue ejecuciones del mismo modelo con otra configuración y deja hueco, no un
+  cero, donde no hay dato.
+- La app espera al backend al abrirse, lo relanza si muere, avisa si otro programa ocupa el
+  puerto 7777 y pregunta antes de cerrarse con trabajo a medias.
+
+### Seguridad
+- La ventana de la app lleva política de contenido (CSP) y no puede navegar a otras páginas.
+- La clave del juez de calidad ya no se guarda en el historial, y se borra de las filas antiguas
+  que la tuvieran.
+- La API rechaza peticiones de páginas web ajenas: CORS les impedía leer la respuesta, no enviar
+  la orden.
 
 ## [0.3.0] - 2026-08-19
 

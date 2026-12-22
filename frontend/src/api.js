@@ -1,6 +1,10 @@
 // Cliente HTTP del backend FastAPI en localhost:7777.
 // El frontend (Vite/Electron) se comunica solo a través de este módulo.
 
+import { parseSseData } from "./lib/sse.js";
+
+export { humanizeError, httpStatus, isNetworkError, translateDetail } from "./lib/errors.js";
+
 export const API_BASE = "http://localhost:7777";
 
 async function request(path, opts = {}) {
@@ -10,34 +14,13 @@ async function request(path, opts = {}) {
   });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    throw new Error(`HTTP ${res.status} ${path}: ${text}`);
+    const err = new Error(`HTTP ${res.status} ${path}: ${text}`);
+    err.status = res.status;
+    throw err;
   }
   return res.json();
 }
 
-// Convierte un error de `request()` (o un fallo de red) en un mensaje accionable
-// para el usuario, en vez de mostrar "HTTP 500 /api/..." crudo.
-export function humanizeError(err, fallback = "Algo salió mal") {
-  const msg = err?.message || String(err || "");
-  if (/failed to fetch|networkerror|load failed/i.test(msg)) {
-    return "No se pudo conectar con el backend (localhost:7777). ¿Está arrancado?";
-  }
-  const m = msg.match(/^HTTP (\d+)[^:]*:\s*([\s\S]*)$/);
-  if (m) {
-    const [, code, rawBody] = m;
-    let detail = (rawBody || "").trim();
-    try {
-      const j = JSON.parse(detail); // FastAPI suele devolver {"detail": "..."}
-      if (j?.detail) detail = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail);
-    } catch {
-      /* cuerpo en texto plano */
-    }
-    detail = detail.slice(0, 240);
-    if (code[0] === "5") return detail || "Error interno del backend. Revisa sus logs.";
-    return detail || `Petición rechazada (HTTP ${code}).`;
-  }
-  return msg || fallback;
-}
 
 export const api = {
   health: () => request("/api/health"),
@@ -90,7 +73,11 @@ export const api = {
     request("/api/benchmark/run", { method: "POST", body: JSON.stringify(body) }),
   stopBenchmark: (runId) =>
     request(`/api/benchmark/${runId}/stop`, { method: "POST" }),
-  benchmarkStreamUrl: (runId) => `${API_BASE}/api/benchmark/${runId}/stream`,
+  // Lo que está en marcha o en cola: { runs, sweep }. Para reengancharse tras recargar.
+  activeBenchmarks: () => request("/api/benchmark/active"),
+  // `resume`: el stream empieza por lo ya obtenido (total y resultados).
+  benchmarkStreamUrl: (runId, resume = false) =>
+    `${API_BASE}/api/benchmark/${runId}/stream${resume ? "?resume=true" : ""}`,
 
   // Daño real de cada cuantización, medido con llama-perplexity (KL divergence).
   qualityCandidates: () => request("/api/quality/candidates"),
@@ -98,6 +85,7 @@ export const api = {
     request(`/api/quality/results${modelo ? `?modelo=${encodeURIComponent(modelo)}` : ""}`),
   qualityMeasure: (body) =>
     request("/api/quality/measure", { method: "POST", body: JSON.stringify(body) }),
+  qualityActive: () => request("/api/quality/active"),
   qualityCancel: (job) => request(`/api/quality/measure/${job}/cancel`, { method: "POST" }),
   qualityStreamUrl: (job) => `${API_BASE}/api/quality/measure/${job}/stream`,
 
@@ -136,9 +124,10 @@ export const api = {
 };
 
 // Suscripción SSE a un run de benchmark.
-// onEvent({type, ...data}) recibe cada evento parseado.
-export function subscribeBenchmark(runId, onEvent) {
-  const es = new EventSource(api.benchmarkStreamUrl(runId));
+// onEvent({type, ...data}) recibe cada evento parseado. `stream_error` = el stream se cortó
+// antes de `done`; no significa que el run haya muerto, lo decide quien escucha.
+export function subscribeBenchmark(runId, onEvent, { resume = false } = {}) {
+  const es = new EventSource(api.benchmarkStreamUrl(runId, resume));
   let finished = false;
   const handle = (e) => {
     let evt;
@@ -147,6 +136,7 @@ export function subscribeBenchmark(runId, onEvent) {
     } catch {
       evt = { type: e.type, raw: e.data };
     }
+    if (!evt.type) evt.type = e.type; // el `done` de cierre del backend llega sin tipo
     if (evt.type === "done") finished = true;
     onEvent(evt);
   };
@@ -163,13 +153,11 @@ export function subscribeBenchmark(runId, onEvent) {
     "engine.ready",
   ].forEach((t) => es.addEventListener(t, handle));
   es.onerror = () => {
-    // Si el stream cae ANTES del "done" (backend caído, red, timeout) avisamos al consumidor
-    // para que limpie el estado "running"; si no, la UI se quedaría colgada para siempre.
+    es.close();
     if (!finished) {
       finished = true;
-      onEvent({ type: "stream_error", error: "Se perdió la conexión con el backend" });
+      onEvent({ type: "stream_error" });
     }
-    es.close();
   };
   return () => es.close();
 }
@@ -180,8 +168,11 @@ export function subscribeBenchmark(runId, onEvent) {
 export async function installEngine(engineId, onEvent, signal) {
   // signal (AbortSignal opcional): permite cancelar la descarga si la vista se desmonta,
   // en vez de seguir leyendo el stream (cientos de MB) y mutar estado de un componente muerto.
-  const res = await fetch(`${API_BASE}/api/engines/${engineId}/install`, { method: "POST", signal });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const path = `/api/engines/${engineId}/install`;
+  const res = await fetch(`${API_BASE}${path}`, { method: "POST", signal });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status} ${path}: ${await res.text().catch(() => "")}`);
+  }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buf = "";
@@ -189,25 +180,21 @@ export async function installEngine(engineId, onEvent, signal) {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      buf += decoder.decode(value, { stream: true });
+      // El backend separa los eventos con \r\n: sin normalizar no se reconocía ninguno.
+      buf = (buf + decoder.decode(value, { stream: true })).replace(/\r\n/g, "\n");
       let idx;
       while ((idx = buf.indexOf("\n\n")) >= 0) {
         const block = buf.slice(0, idx);
         buf = buf.slice(idx + 2);
-        const dataLine = block.split("\n").find((l) => l.startsWith("data: "));
-        if (!dataLine) continue;
-        try {
-          onEvent(JSON.parse(dataLine.slice(6)));
-        } catch {
-          /* ignore */
-        }
+        const evt = parseSseData(block);
+        if (!evt) continue;
+        // El fallo llega dentro del stream (el HTTP ya fue 200): sin convertirlo en error,
+        // quien llama sigue adelante como si se hubiera instalado.
+        if (evt.phase === "error") throw new Error(evt.message);
+        onEvent(evt);
       }
     }
   } finally {
-    try {
-      reader.releaseLock();
-    } catch {
-      /* ignore */
-    }
+    reader.cancel().catch(() => {});
   }
 }

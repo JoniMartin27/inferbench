@@ -13,8 +13,10 @@ from typing import Awaitable, Callable
 import httpx
 from loguru import logger
 
+from .model_manager import run_cancellable
+
 OLLAMA_PORT = 11434
-OLLAMA_BASE_URL = f"http://localhost:{OLLAMA_PORT}"
+OLLAMA_BASE_URL = f"http://127.0.0.1:{OLLAMA_PORT}"
 OLLAMA_INSTALLER_URL_WIN = "https://ollama.com/download/OllamaSetup.exe"
 OLLAMA_INSTALLER_URL_MAC = "https://ollama.com/download/Ollama-darwin.zip"
 
@@ -93,7 +95,14 @@ async def pull_model(
     Nota: Ollama sigue descargando en su daemon en background; abortar aquí solo cierra
     el stream HTTP de progreso. Para cancelación real del pull se necesitaría llamar
     al endpoint /api/delete después.
+
+    La cancelación se vigila en paralelo al stream: un pull puede pasar minutos sin emitir
+    nada (verificando capas), y por eso mismo no lleva timeout de lectura.
     """
+    await run_cancellable(_pull_stream(tag, progress), cancel_event, f"Pull of {tag} cancelled")
+
+
+async def _pull_stream(tag: str, progress: ProgressCb) -> None:
     async with httpx.AsyncClient(timeout=httpx.Timeout(None, connect=10.0)) as client:
         async with client.stream(
             "POST",
@@ -102,8 +111,6 @@ async def pull_model(
         ) as resp:
             resp.raise_for_status()
             async for line in resp.aiter_lines():
-                if cancel_event is not None and cancel_event.is_set():
-                    raise asyncio.CancelledError(f"Pull de {tag} cancelado")
                 if not line:
                     continue
                 try:

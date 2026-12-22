@@ -43,8 +43,8 @@ def _server_version() -> str:
 
 # Mensaje claro cuando el backend no está accesible (stdio lanzado sin la app abierta).
 _BACKEND_DOWN = (
-    "InferBench no está abierto: arranca la app InferBench y reintenta "
-    "(el servidor MCP solo hace de proxy hacia el backend en :7777)."
+    "InferBench is not running: open the InferBench app and try again "
+    "(the MCP server only proxies to the backend on :7777)."
 )
 
 
@@ -57,7 +57,9 @@ _CLIENT_HEADERS = {"x-inferbench-client": "mcp"}
 
 
 def backend_url() -> str:
-    return os.environ.get("INFERBENCH_BACKEND_URL", "http://127.0.0.1:7777").rstrip("/")
+    # Por HTTP, este servidor vive dentro del backend: su puerto es el del backend.
+    puerto = os.environ.get("INFERBENCH_PORT", "7777")
+    return os.environ.get("INFERBENCH_BACKEND_URL", f"http://127.0.0.1:{puerto}").rstrip("/")
 
 
 async def _get(path: str, params: dict[str, Any] | None = None) -> Any:
@@ -74,7 +76,7 @@ async def _get(path: str, params: dict[str, Any] | None = None) -> Any:
             f"InferBench returned HTTP {e.response.status_code}: {e.response.text[:300]}"
         ) from e
     except httpx.HTTPError as e:
-        raise RuntimeError(f"Error contactando InferBench: {e}") from e
+        raise RuntimeError(f"Error contacting InferBench: {e}") from e
 
 
 async def _post(path: str, body: dict[str, Any] | None = None) -> Any:
@@ -95,7 +97,7 @@ async def _post(path: str, body: dict[str, Any] | None = None) -> Any:
     except httpx.ConnectError as e:
         raise RuntimeError(_BACKEND_DOWN) from e
     except httpx.HTTPError as e:
-        raise RuntimeError(f"Error contactando InferBench: {e}") from e
+        raise RuntimeError(f"Error contacting InferBench: {e}") from e
 
 
 def _transport_security():
@@ -219,7 +221,7 @@ def _build_server():
             if last.get("phase") in ("ready", "error", "idle"):
                 return last
             await asyncio.sleep(2.0)
-        return {**last, "message": "Timeout esperando a que el modelo quede listo (300s)."}
+        return {**last, "message": "Timed out waiting for the model to be ready (300s)."}
 
     @mcp.tool()
     async def serve_status() -> dict[str, Any]:
@@ -241,17 +243,19 @@ def _build_server():
     @mcp.tool()
     async def generate_image(
         prompt: str,
-        steps: int = 20,
-        width: int = 512,
-        height: int = 512,
+        steps: int | None = None,
+        width: int | None = None,
+        height: int | None = None,
         seed: int = -1,
         negative_prompt: str = "",
+        cfg_scale: float | None = None,
     ):
         """Genera una imagen con el modelo de IMAGEN servido (stable-diffusion.cpp).
 
         Requiere un modelo modality='image' en phase 'ready' (sírvelo antes con serve_model,
         ej. 'sd-turbo' o 'flux.1-schnell-q4'). Devuelve la imagen para que el cliente la
-        MUESTRE, más una línea de texto con seed y tiempo de generación.
+        MUESTRE, más una línea de texto con seed y tiempo de generación. Deja `steps`,
+        `cfg_scale`, `width` y `height` sin valor para usar los propios del modelo.
         """
         from mcp.types import ImageContent, TextContent
 
@@ -264,6 +268,7 @@ def _build_server():
                 "width": width,
                 "height": height,
                 "seed": seed,
+                "cfg_scale": cfg_scale,
             },
         )
         # El backend devuelve un data URL ("data:image/png;base64,<...>"); ImageContent
@@ -280,7 +285,7 @@ def _build_server():
         elapsed = data.get("elapsed_s")
         used_seed = data.get("seed")
         info = (
-            f"Imagen generada con {data.get('model_id', '?')} "
+            f"Image generated with {data.get('model_id', '?')} "
             f"({data.get('width')}x{data.get('height')}, {data.get('steps')} steps, "
             f"seed {used_seed}, {elapsed}s)."
         )
@@ -313,24 +318,41 @@ def get_server():
     return _SERVER
 
 
-def http_app():
-    """ASGI app del transporte streamable-http (para montar bajo /mcp en FastAPI).
+_HTTP_APP: Any = None  # la app del transporte que está atendiendo ahora
 
-    OJO: este sub-app trae su propio lifespan (arranca el StreamableHTTPSessionManager).
-    Starlette NO ejecuta el lifespan de un sub-app montado, así que main.py DEBE encadenar
-    `session_manager_lifespan()` en el lifespan de la app FastAPI raíz. Si no, las
-    peticiones a /mcp fallan con "Task group is not initialized".
-    """
+
+def _build_http_app():
+    """ASGI app del transporte streamable-http, con un gestor de sesiones recién creado."""
+    global _HTTP_APP
     server = get_server()
     try:
         # mcp >= 2: la ruta y la seguridad del transporte se pasan aquí, no al constructor.
-        return server.streamable_http_app(
+        _HTTP_APP = server.streamable_http_app(
             streamable_http_path="/",
             transport_security=_transport_security(),
         )
     except TypeError:
         # mcp 1.x: ya iban en el constructor y este método no acepta kwargs.
-        return server.streamable_http_app()
+        # Reutiliza su gestor de sesiones, que solo se puede arrancar una vez.
+        server._session_manager = None
+        _HTTP_APP = server.streamable_http_app()
+
+
+def http_app():
+    """App para montar bajo /mcp en FastAPI. Delega en la que haya arrancado el lifespan.
+
+    OJO: Starlette NO ejecuta el lifespan de un sub-app montado, así que main.py DEBE
+    encadenar `session_manager_lifespan()` en el de la app raíz. Y lo que se monta no puede
+    ser la app del SDK directamente: en mcp 2.x cada `streamable_http_app()` crea OTRO gestor
+    de sesiones, así que se montaba uno y se arrancaba otro, y toda petición a /mcp moría con
+    "Task group is not initialized".
+    """
+    _build_http_app()  # si el SDK no sirve, que se sepa al montar
+
+    async def entrada(scope, receive, send) -> None:
+        await _HTTP_APP(scope, receive, send)
+
+    return entrada
 
 
 def session_manager_lifespan():
@@ -339,9 +361,8 @@ def session_manager_lifespan():
     Pensado para encadenarse en el lifespan de la app FastAPI raíz:
         async with mcp_server.session_manager_lifespan():
             yield
-    Llama primero a http_app() (crea el session manager de forma perezosa).
     """
-    http_app()  # asegura que el session manager existe
+    _build_http_app()
     return get_server().session_manager.run()
 
 

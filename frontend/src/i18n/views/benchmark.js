@@ -43,7 +43,8 @@ export const benchmark = {
     "sweep": {
       "hint": "Tick several to compare (runs sequentially)",
       "starting": "Sweep: {quants}",
-      "started": "Sweep started: {id}",
+      "progress": "{done} of {total} · {quant}",
+      "lost": "The backend has restarted and the sweep was interrupted",
       "finished": "Sweep finished ({count|run|runs})",
       "cancelled": "Sweep cancelled"
     },
@@ -53,7 +54,9 @@ export const benchmark = {
       "sweep": "sweep {quants}"
     },
     "toast": {
+      "loadFailed": "Could not load engines and models",
       "launchFailed": "Could not launch the benchmark",
+      "stopFailed": "Could not stop the benchmark",
       "sweepFailed": "Could not launch the sweep",
       "sweepCancelFailed": "Could not cancel the sweep"
     },
@@ -66,7 +69,12 @@ export const benchmark = {
       "note": "SGLang is the official DFLASH path; on vLLM it needs a build with support. Speeds up 6-8×, with no quality loss, if it fits in your VRAM."
     },
     "apiKey": {
-      "hint": "Empty = uses the one saved in Settings (OS keyring)"
+      "saved": "There is a saved key: leave this empty to use it",
+      "missing": "Paste a key here, or save it in Settings (system keyring)"
+    },
+    "apiModel": {
+      "hint": "The provider's exact model identifier",
+      "placeholder": "e.g. {example}"
     },
     "prompts": {
       "reasoning": "Reasoning",
@@ -115,6 +123,7 @@ export const benchmark = {
       "launch": "Launch benchmark",
       "sweep": "Sweep ({count} quants)",
       "cancelSweep": "Cancel sweep",
+      "cancelling": "Cancelling…",
       "stop": "Stop"
     },
     "runLabel": "run {id}",
@@ -177,6 +186,7 @@ export const benchmark = {
     "context": {
       "label": "Context (override)",
       "hint": "Auto: the optimizer computes the maximum. Enter a number to force it.",
+      "invalid": "Must be a whole number between {min} and {max}",
       "placeholder": "auto",
       "kvAt": "KV-cache at {tokens} tokens",
       "inRam": "in RAM"
@@ -221,11 +231,18 @@ export const benchmark = {
       "title": "Execution",
       "waiting": "Waiting for events…",
       "idle": "Configure and press Launch benchmark.",
-      "streamError": "Lost connection to the backend"
+      "failed": "Failed {quant}:",
+      "reconnecting": "Lost connection to the backend. Reconnecting…",
+      "recovered": "Reconnected to what was already running",
+      "interrupted": "The backend closed before it finished",
+      "streamError": "Lost connection to the backend",
+      "historyOff": "The run ended, but its result can't be recovered because the History module is disabled"
     },
     "bootstrap": {
       "downloadingBinary": "Downloading llama.cpp binary",
       "downloadingModel": "Downloading {name}",
+      "verifyingModel": "Verifying the downloaded model…",
+      "retryingModel": "The download was cut off. Retrying ({attempt} of {max})…",
       "engineReady": "✓ Engine ready"
     },
     "tokens": {
@@ -290,7 +307,8 @@ export const benchmark = {
     "sweep": {
       "hint": "Marca varias para comparar (corre secuencial)",
       "starting": "Sweep: {quants}",
-      "started": "Sweep arrancado: {id}",
+      "progress": "{done} de {total} · {quant}",
+      "lost": "El backend se ha reiniciado y el sweep se ha interrumpido",
       "finished": "Sweep terminado ({count|run|runs})",
       "cancelled": "Sweep cancelado"
     },
@@ -300,7 +318,9 @@ export const benchmark = {
       "sweep": "sweep {quants}"
     },
     "toast": {
+      "loadFailed": "No se pudieron cargar los motores y los modelos",
       "launchFailed": "No se pudo lanzar el benchmark",
+      "stopFailed": "No se pudo detener el benchmark",
       "sweepFailed": "No se pudo lanzar el sweep",
       "sweepCancelFailed": "No se pudo cancelar el sweep"
     },
@@ -313,7 +333,12 @@ export const benchmark = {
       "note": "SGLang es la ruta oficial de DFLASH; en vLLM requiere una build con soporte. Acelera 6-8×, sin pérdida de calidad, si cabe en tu VRAM."
     },
     "apiKey": {
-      "hint": "Vacío = usa la guardada en Ajustes (keyring del SO)"
+      "saved": "Hay una clave guardada: déjalo vacío para usarla",
+      "missing": "Pega aquí una clave o guárdala en Ajustes (llavero del sistema)"
+    },
+    "apiModel": {
+      "hint": "El identificador exacto del modelo en el proveedor",
+      "placeholder": "p. ej. {example}"
     },
     "prompts": {
       "reasoning": "Razonamiento",
@@ -362,6 +387,7 @@ export const benchmark = {
       "launch": "Lanzar benchmark",
       "sweep": "Sweep ({count} quants)",
       "cancelSweep": "Cancelar sweep",
+      "cancelling": "Cancelando…",
       "stop": "Detener"
     },
     "runLabel": "run {id}",
@@ -424,6 +450,7 @@ export const benchmark = {
     "context": {
       "label": "Contexto (override)",
       "hint": "Auto: el optimizador calcula el máximo. Pon un número para forzar.",
+      "invalid": "Tiene que ser un número entero entre {min} y {max}",
       "placeholder": "auto",
       "kvAt": "KV-cache en {tokens} tokens",
       "inRam": "en RAM"
@@ -468,11 +495,18 @@ export const benchmark = {
       "title": "Ejecución",
       "waiting": "Esperando eventos…",
       "idle": "Configura y pulsa Lanzar benchmark.",
-      "streamError": "Se perdió la conexión con el backend"
+      "failed": "Ha fallado {quant}:",
+      "reconnecting": "Se perdió la conexión con el backend. Reconectando…",
+      "recovered": "Reenganchado a lo que ya estaba en marcha",
+      "interrupted": "El backend se cerró antes de terminar",
+      "streamError": "Se perdió la conexión con el backend",
+      "historyOff": "La ejecución terminó, pero no se puede recuperar el resultado porque el módulo Historial está apagado"
     },
     "bootstrap": {
       "downloadingBinary": "Descargando binario llama.cpp",
       "downloadingModel": "Descargando {name}",
+      "verifyingModel": "Comprobando el modelo descargado…",
+      "retryingModel": "La descarga se ha cortado. Reintentando ({attempt} de {max})…",
       "engineReady": "✓ Motor listo"
     },
     "tokens": {

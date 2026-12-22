@@ -1,17 +1,23 @@
 """Descarga y caché de binarios nativos de motores (alternativa a Docker).
 
-Por ahora soporta llama.cpp: descarga el zip pre-built de la release oficial de GitHub,
-lo extrae a `%APPDATA%/InferBench/binaries/llamacpp/` (o ~/.inferbench/ en Linux/Mac)
-y devuelve la ruta a `llama-server[.exe]`.
+Soporta llama.cpp y stable-diffusion.cpp: descarga el paquete pre-built de las releases
+oficiales de GitHub, lo extrae a `%APPDATA%/InferBench/binaries/<motor>/` (o ~/.inferbench/
+en Linux/Mac) y devuelve la ruta al servidor (`llama-server[.exe]`, `sd-server[.exe]`).
 """
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import os
 import platform
 import re
+import shutil
+import tarfile
+import threading
+import time
+import uuid
 import zipfile
 from pathlib import Path
 from typing import Awaitable, Callable
@@ -19,6 +25,8 @@ from urllib.parse import urlparse
 
 import httpx
 from loguru import logger
+
+from .model_manager import path_lock, run_cancellable, run_in_thread
 
 # Hosts de los que aceptamos descargar binarios ejecutables. Defensa de cadena de
 # suministro: si un redirect (follow_redirects=True) apuntara fuera de GitHub, se aborta.
@@ -42,22 +50,66 @@ def _parse_sha256_digest(digest: str | None) -> str | None:
     return hexpart if re.fullmatch(r"[0-9a-f]{64}", hexpart) else None
 
 
+_ARCHIVE_SUFFIXES = (".zip", ".tar.gz", ".tgz")
+
+
+def _check_member_path(name: str, dest: Path) -> None:
+    """Rechaza nombres con path traversal: `../../x` o absolutos escribirían fuera de `dest`."""
+    if not (dest / name).resolve().is_relative_to(dest.resolve()):
+        raise RuntimeError(f"Path traversal detected in archive: {name!r}")
+
+
 def _safe_extractall(zf: zipfile.ZipFile, dest: Path) -> None:
-    """Extrae un zip rechazando nombres con path traversal (zip-slip).
+    """Extrae un zip validando cada ruta y restaurando los permisos POSIX que traiga.
 
-    `zipfile.extractall` no valida rutas: un zip malicioso puede escribir fuera de
-    `dest` usando `../../`. Iteramos los miembros y verificamos que cada ruta resuelta
-    esté dentro de `dest` antes de extraer.
+    `zipfile` descarta los permisos: en Linux/macOS los binarios quedaban sin poder
+    ejecutarse.
     """
-    dest_resolved = dest.resolve()
-    for member in zf.namelist():
-        target = (dest / member).resolve()
-        if not str(target).startswith(str(dest_resolved) + os.sep) and target != dest_resolved:
-            raise RuntimeError(f"Path traversal detectado en zip: {member!r}")
-        zf.extract(member, dest)
+    for member in zf.infolist():
+        _check_member_path(member.filename, dest)
+    for member in zf.infolist():
+        out = Path(zf.extract(member, dest))
+        mode = (member.external_attr >> 16) & 0o777
+        if os.name != "nt" and mode and not member.is_dir():
+            out.chmod(mode | 0o600)
 
 
-EXCLUDE_TERMS_NEED = ["vulkan", "hip", "sycl", "kompute"]  # NUNCA queremos estos
+def _safe_extract_tar(tf: tarfile.TarFile, dest: Path) -> None:
+    """Extrae un tar con el filtro "data" (enlaces que salen fuera, dispositivos, setuid…)."""
+    members = tf.getmembers()
+    for member in members:
+        _check_member_path(member.name, dest)
+    try:
+        for member in members:
+            tf.extract(member, dest, filter="data")
+    except tarfile.FilterError as e:
+        raise RuntimeError(f"Unsafe entry in archive: {e}") from e
+
+
+def _extract_archive(_stop: threading.Event, archive: Path, dest: Path) -> None:
+    dest.mkdir(parents=True, exist_ok=True)
+    if archive.name.lower().endswith(".zip"):
+        with zipfile.ZipFile(archive) as zf:
+            _safe_extractall(zf, dest)
+    else:
+        with tarfile.open(archive, "r:gz") as tf:
+            _safe_extract_tar(tf, dest)
+
+
+# Builds alternativas de llama.cpp que nunca queremos (y paquetes sin el servidor).
+EXCLUDE_TERMS_NEED = [
+    "vulkan",
+    "hip",
+    "rocm",
+    "sycl",
+    "kompute",
+    "openvino",
+    "opencl",
+    "snapdragon",
+    "android",
+    "kleidiai",
+    "xcframework",
+]
 
 BIN_ROOT = (
     Path(os.environ["APPDATA"]) / "InferBench" / "binaries"
@@ -65,7 +117,7 @@ BIN_ROOT = (
     else Path.home() / ".inferbench" / "binaries"
 )
 
-LLAMACPP_REPO = "ggerganov/llama.cpp"
+LLAMACPP_REPO = "ggml-org/llama.cpp"
 
 ProgressCb = Callable[[dict], Awaitable[None]] | None
 
@@ -83,13 +135,12 @@ def _llamacpp_variant_terms() -> list[str]:
         except Exception as e:
             logger.debug(f"detect_hardware() falló, asumiendo sin NVIDIA: {e}")
             has_nvidia = False
-        base = ["win", "x64"]
-        return base + (["cuda"] if has_nvidia else [])
+        return ["win", "cuda" if has_nvidia else "cpu", "x64"]
     if sysname == "Darwin":
         return ["macos", "arm64" if "arm" in machine or machine == "aarch64" else "x64"]
     if sysname == "Linux":
-        return ["ubuntu" if "x86" in machine or machine == "x86_64" else "linux", "x64"]
-    raise RuntimeError(f"OS no soportado: {sysname}")
+        return ["ubuntu", "arm64" if "arm" in machine or machine == "aarch64" else "x64"]
+    raise RuntimeError(f"Unsupported operating system: {sysname}")
 
 
 def _exe_name() -> str:
@@ -110,55 +161,135 @@ def llamacpp_installed() -> bool:
 
 
 def llamacpp_fully_installed() -> bool:
-    """True si binario + (cudart si CUDA variant) están presentes."""
-    if not llamacpp_binary_path().exists():
-        return False
-    terms = _llamacpp_variant_terms()
-    if "cuda" in terms and not _has_cudart_dlls(_llamacpp_dir()):
-        return False
-    return True
+    """True si la instalación está completa (binario y, en CUDA, sus DLLs)."""
+    return _install_complete(_llamacpp_dir(), _exe_name(), _llamacpp_variant_terms())
 
 
-def _match_asset(assets: list[dict], terms: list[str]) -> dict | None:
-    """Asset principal con binarios: incluye todos los términos, excluye builds alternativas
-    y el paquete cudart-only (sin binarios).
-    """
-    excludes = EXCLUDE_TERMS_NEED + ["cudart"]
-    for a in assets:
-        n = a["name"].lower()
-        if not n.endswith(".zip") or any(ex in n for ex in excludes):
-            continue
-        if all(t in n for t in terms):
-            return a
-    if "cuda" in terms:
-        return _match_asset(assets, [t for t in terms if t != "cuda"])
-    return None
+# ---------------------------------------------------------------------------
+# Instalación común a los dos motores
+# ---------------------------------------------------------------------------
+
+# Se escribe lo último, dentro del directorio que luego se mueve entero a su sitio.
+_MARKER_NAME = ".inferbench-install.json"
+_RELEASES_PER_PAGE = 30
+_RELEASES_MAX_PAGES = 3
+_STALE_STAGING_S = 24 * 3600
+_RENAME_RETRY_S = 0.3
 
 
-def _cuda_version(asset_name: str) -> str | None:
-    """Extrae la versión CUDA del nombre del asset (ej. 'cu12.4' o 'cuda-12.4')."""
-    m = re.search(r"cu(?:da)?[-_]?(\d{1,2}\.\d)", asset_name.lower())
-    return m.group(1) if m else None
-
-
-def _match_cudart_asset(assets: list[dict], main_name: str) -> dict | None:
-    """Asset cudart compatible con la versión CUDA del binario principal."""
-    cu_ver = _cuda_version(main_name)
-    candidates = []
-    for a in assets:
-        n = a["name"].lower()
-        if not n.endswith(".zip") or "cudart" not in n or "win" not in n:
-            continue
-        candidates.append(a)
-    if cu_ver:
-        for a in candidates:
-            if cu_ver in a["name"].lower():
-                return a
-    return candidates[0] if candidates else None
+def _wants_cuda(terms: list[str]) -> bool:
+    return any("cuda" in t for t in terms)
 
 
 def _has_cudart_dlls(directory: Path) -> bool:
-    return any(directory.glob("cudart64_*.dll")) or any(directory.glob("cublas64_*.dll"))
+    """¿Están las TRES DLL del runtime CUDA? Si falta una, ggml-cuda.dll no carga y el motor
+    cae a CPU sin avisar."""
+    return all(
+        any(directory.glob(pattern))
+        for pattern in ("cudart64_*.dll", "cublas64_*.dll", "cublasLt64_*.dll")
+    )
+
+
+def _read_marker(directory: Path) -> dict | None:
+    try:
+        marker = json.loads((directory / _MARKER_NAME).read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+    return marker if isinstance(marker, dict) else None
+
+
+def _install_complete(directory: Path, exe_name: str, terms: list[str]) -> bool:
+    exe = directory / exe_name
+    # Sin permiso de ejecución (así quedaba sd.cpp en Linux/macOS) no hay nada que aprovechar.
+    if not exe.is_file() or not os.access(exe, os.X_OK):
+        return False
+    marker = _read_marker(directory)
+    if marker is None:
+        # Instalación anterior al marcador: vale si tiene todo, para no volver a bajarla.
+        return not _wants_cuda(terms) or _has_cudart_dlls(directory)
+    if _wants_cuda(terms) and not marker.get("wanted_cuda"):
+        return False  # se instaló sin GPU NVIDIA y ahora la hay
+    return all((directory / name).is_file() for name in marker.get("required", []))
+
+
+def _cuda_version(asset_name: str) -> str | None:
+    """Versión CUDA del nombre del asset: 'cuda-12.4' → '12.4', 'cuda12' y 'cu12' → '12'."""
+    m = re.search(r"cu(?:da)?[-_]?(\d{1,2}(?:\.\d+)?)", asset_name.lower())
+    return m.group(1) if m else None
+
+
+def _match_asset(assets: list[dict], terms: list[str], excludes: list[str]) -> dict | None:
+    """Asset principal con binarios: incluye todos los términos y ninguna build alternativa.
+
+    Si hay varias versiones de CUDA, la más baja: funciona con más versiones del driver.
+    """
+    banned = [*excludes, "cudart"] + ([] if _wants_cuda(terms) else ["cuda"])
+    found = []
+    for a in assets:
+        n = a["name"].lower()
+        if not n.endswith(_ARCHIVE_SUFFIXES) or a.get("state", "uploaded") != "uploaded":
+            continue
+        if all(t in n for t in terms) and not any(ex in n for ex in banned):
+            found.append(a)
+
+    def cuda_key(a: dict) -> list[int]:
+        return [int(x) for x in (_cuda_version(a["name"]) or "0").split(".")]
+
+    return min(found, key=cuda_key, default=None)
+
+
+def _match_cudart_asset(assets: list[dict], main_name: str) -> dict | None:
+    """Asset cudart de la misma versión de CUDA que el binario principal, o None."""
+    version = _cuda_version(main_name)
+    for a in assets:
+        n = a["name"].lower()
+        if a.get("state", "uploaded") != "uploaded" or not n.endswith(".zip"):
+            continue
+        if all(t in n for t in ("cudart", "win", "x64")) and _cuda_version(n) == version:
+            return a
+    return None
+
+
+async def _find_release(
+    client: httpx.AsyncClient, repo: str, term_options: list[list[str]], excludes: list[str]
+) -> tuple[str, dict, dict | None]:
+    """(tag, asset principal, asset cudart) de la release más nueva que sirva.
+
+    No vale `releases/latest`: en llama.cpp las estables no llevan binarios y las que sí
+    los llevan (bNNNNN) van marcadas como prerelease. El binario y las DLL de CUDA salen
+    siempre de la misma release. `term_options` va por orden de preferencia.
+    """
+    pages: list[list[dict]] = []
+    for terms in term_options:
+        for n in range(_RELEASES_MAX_PAGES):
+            if n == len(pages):
+                if pages and len(pages[-1]) < _RELEASES_PER_PAGE:
+                    break  # la página anterior ya era la última
+                r = await client.get(
+                    f"https://api.github.com/repos/{repo}/releases",
+                    params={"per_page": _RELEASES_PER_PAGE, "page": n + 1},
+                    headers={"Accept": "application/vnd.github+json"},
+                )
+                r.raise_for_status()
+                pages.append(r.json())
+            for release in pages[n]:
+                if release.get("draft"):
+                    continue
+                assets = release.get("assets", [])
+                main = _match_asset(assets, terms, excludes)
+                if main is None:
+                    continue
+                cudart = None
+                if _wants_cuda(terms):
+                    cudart = _match_cudart_asset(assets, main["name"])
+                    if cudart is None:
+                        continue
+                return release.get("tag_name", "?"), main, cudart
+        logger.warning(f"{repo}: ninguna release reciente trae un asset para {terms}")
+    raise RuntimeError(
+        f"No compatible build found in the latest releases of {repo} "
+        f"(looked for: {'-'.join(term_options[0])})"
+    )
 
 
 def _flatten_nested_dir(found: Path, target: Path) -> None:
@@ -167,26 +298,78 @@ def _flatten_nested_dir(found: Path, target: Path) -> None:
     """
     if found.parent == target:
         return
-    for item in found.parent.iterdir():
+    for item in list(found.parent.iterdir()):
         dest = target / item.name
         if dest.exists():
             continue
         item.rename(dest)
 
 
-async def _download_zip(
+_FETCH_RETRIES = 5  # fallos seguidos sin avanzar
+_FETCH_BACKOFF_S = 1.5
+_CHUNK = 131072
+
+
+async def _fetch_archive(
+    client: httpx.AsyncClient, asset: dict, archive: Path, progress: ProgressCb, label: str
+) -> str:
+    """Baja el asset a `archive` y devuelve su sha256. Un corte se reanuda donde se quedó."""
+    url, name, size = asset["browser_download_url"], asset["name"], asset.get("size", 0)
+    downloaded, last_pct, failures = 0, -1.0, 0
+    hasher = hashlib.sha256()
+    with open(archive, "wb") as f:
+        while True:
+            inicio = downloaded
+            headers = {"Range": f"bytes={downloaded}-"} if downloaded else {}
+            try:
+                async with client.stream("GET", url, headers=headers) as resp:
+                    resp.raise_for_status()
+                    # Tras seguir redirects, el host final también debe ser de GitHub.
+                    if not _is_trusted_dl_host(str(resp.url)):
+                        raise RuntimeError(f"Download redirected to an untrusted host: {resp.url}")
+                    if downloaded and resp.status_code != 206:  # no reanuda: desde cero
+                        f.seek(0)
+                        f.truncate()
+                        inicio = downloaded = 0
+                        hasher = hashlib.sha256()
+                    async for chunk in resp.aiter_bytes(chunk_size=_CHUNK):
+                        f.write(chunk)
+                        hasher.update(chunk)
+                        downloaded += len(chunk)
+                        pct = round(downloaded / size * 100, 1) if size else 0.0
+                        if progress and size and abs(pct - last_pct) >= 0.5:
+                            await progress(
+                                {
+                                    "phase": "download",
+                                    "label": label,
+                                    "name": name,
+                                    "downloaded": downloaded,
+                                    "size": size,
+                                    "pct": pct,
+                                }
+                            )
+                            last_pct = pct
+                return hasher.hexdigest()
+            except httpx.HTTPError as e:
+                code = e.response.status_code if isinstance(e, httpx.HTTPStatusError) else None
+                failures = 1 if downloaded > inicio else failures + 1
+                if (code and code < 500 and code not in (408, 429)) or failures > _FETCH_RETRIES:
+                    raise
+                espera = _FETCH_BACKOFF_S * 2 ** (failures - 1)
+                logger.warning(f"Corte al bajar {name} ({e!r}); reintento en {espera:.0f} s")
+                await asyncio.sleep(espera)
+
+
+async def _download_archive(
     client: httpx.AsyncClient,
     asset: dict,
+    work_dir: Path,
     dest_dir: Path,
     progress: ProgressCb,
     label: str,
-    cancel_event: asyncio.Event | None = None,
 ) -> None:
-    """Descarga un asset zip y lo extrae en `dest_dir`. Borra el zip al terminar.
-
-    Si `cancel_event` se setea durante la descarga, aborta con CancelledError y
-    elimina el zip parcial para no dejar basura.
-    """
+    """Descarga un asset (.zip o .tar.gz) en `work_dir`, verifica su sha256 y lo extrae en
+    `dest_dir`. El archivo descargado se borra siempre."""
     url = asset["browser_download_url"]
     if not _is_trusted_dl_host(url):
         raise RuntimeError(f"Untrusted download URL (host outside GitHub): {url}")
@@ -202,71 +385,172 @@ async def _download_zip(
             {"phase": "download", "name": name, "size": size, "downloaded": 0, "label": label}
         )
 
-    zip_path = dest_dir / name
-    downloaded = 0
-    last_pct = -1
-    hasher = hashlib.sha256()
+    archive = work_dir / Path(name).name
     try:
-        with open(zip_path, "wb") as f:
-            async with client.stream("GET", url) as resp:
-                resp.raise_for_status()
-                # Tras seguir redirects, el host final también debe ser de GitHub.
-                if not _is_trusted_dl_host(str(resp.url)):
-                    raise RuntimeError(f"Download redirected to an untrusted host: {resp.url}")
-                async for chunk in resp.aiter_bytes(chunk_size=131072):
-                    if cancel_event is not None and cancel_event.is_set():
-                        raise asyncio.CancelledError(f"Descarga de {name} cancelada por el usuario")
-                    f.write(chunk)
-                    hasher.update(chunk)
-                    downloaded += len(chunk)
-                    if progress and size:
-                        pct = round(downloaded / size * 100, 1)
-                        if pct - last_pct >= 0.5:
-                            await progress(
-                                {
-                                    "phase": "download",
-                                    "label": label,
-                                    "name": name,
-                                    "downloaded": downloaded,
-                                    "size": size,
-                                    "pct": pct,
-                                }
-                            )
-                            last_pct = pct
-    except BaseException:
-        # Limpiar zip parcial para no dejar basura ni interferir con un retry, sea la
-        # descarga cancelada por el usuario o cortada por cualquier otro error (red,
-        # host no confiable, HTTP no-2xx).
-        try:
-            zip_path.unlink(missing_ok=True)
-        except Exception:
-            pass
-        raise
+        actual_digest = await _fetch_archive(client, asset, archive, progress, label)
 
-    # Verificación de integridad: si GitHub publicó el digest, debe casar. Un mismatch
-    # significa corrupción de descarga o un asset manipulado → borramos y abortamos.
-    actual_digest = hasher.hexdigest()
-    if expected_digest:
-        if actual_digest != expected_digest:
-            zip_path.unlink(missing_ok=True)
-            raise RuntimeError(
-                f"SHA-256 checksum mismatch for {name}: "
-                f"expected {expected_digest}, got {actual_digest}. Download aborted."
+        # Si GitHub publicó el digest, debe casar. Si no, la descarga está corrupta o el
+        # asset manipulado: se aborta sin extraer nada.
+        if expected_digest:
+            if actual_digest != expected_digest:
+                raise RuntimeError(
+                    f"SHA-256 checksum mismatch for {name}: "
+                    f"expected {expected_digest}, got {actual_digest}. Download aborted."
+                )
+            logger.info(f"Checksum verificado para {name}: sha256:{actual_digest}")
+        else:
+            # La release no expone digest (assets antiguos): no podemos verificar, pero
+            # dejamos el hash en el log para auditoría/reproducibilidad.
+            logger.warning(
+                f"{name} sin digest en la API de GitHub; no se pudo verificar. "
+                f"sha256 calculado: {actual_digest}"
             )
-        logger.info(f"Checksum verificado para {name}: sha256:{actual_digest}")
-    else:
-        # La release no expone digest (assets antiguos): no podemos verificar, pero
-        # dejamos el hash en el log para auditoría/reproducibilidad.
-        logger.warning(
-            f"{name} sin digest en la API de GitHub; no se pudo verificar. "
-            f"sha256 calculado: {actual_digest}"
-        )
 
-    if progress:
-        await progress({"phase": "extract", "label": label, "name": name})
-    with zipfile.ZipFile(zip_path) as zf:
-        _safe_extractall(zf, dest_dir)
-    zip_path.unlink()
+        if progress:
+            await progress({"phase": "extract", "label": label, "name": name})
+        await run_in_thread(_extract_archive, archive, dest_dir)
+    finally:
+        archive.unlink(missing_ok=True)
+
+
+def _locate_exe(root: Path, exe_names: list[str]) -> Path:
+    """Encuentra el servidor extraído y lo deja con su nombre canónico (`exe_names[0]`)."""
+    for name in exe_names:
+        found = next(root.rglob(name), None)
+        if found:
+            if found.name != exe_names[0]:
+                found = found.rename(found.with_name(exe_names[0]))
+            return found
+    contents = sorted(p.name for p in root.rglob("*") if p.is_file())[:30]
+    raise RuntimeError(
+        f"{exe_names[0]} not found after extracting. Contents: {contents or '(empty)'}"
+    )
+
+
+def _finish_staging(
+    _stop: threading.Event, root: Path, cudart_root: Path | None, exe_names: list[str], info: dict
+) -> None:
+    """Deja `root` como quedará instalado: aplanado, con las DLL de CUDA, ejecutable y marcado."""
+    _flatten_nested_dir(_locate_exe(root, exe_names), root)
+    exe = root / exe_names[0]
+    if os.name != "nt":
+        exe.chmod(exe.stat().st_mode | 0o755)
+
+    required = [exe.name]
+    if cudart_root is not None:
+        for dll in list(cudart_root.rglob("*.dll")):
+            os.replace(dll, root / dll.name)
+            required.append(dll.name)
+        if not _has_cudart_dlls(root):
+            raise RuntimeError(f"The CUDA runtime package is incomplete: {sorted(required[1:])}")
+    marker = {**info, "required": required}
+    (root / _MARKER_NAME).write_text(json.dumps(marker, indent=2), "utf-8")
+
+
+def _rename_dir(src: Path, dst: Path) -> None:
+    """rename con unos reintentos: en Windows el antivirus retiene lo recién extraído."""
+    for attempt in range(10):
+        try:
+            src.rename(dst)
+            return
+        except PermissionError:
+            if attempt == 9:
+                raise
+            time.sleep(_RENAME_RETRY_S)
+
+
+def _replace_dir(_stop: threading.Event, new: Path, target: Path, old: Path) -> None:
+    """Pone `new` en el sitio de `target`, dejando lo anterior en `old`."""
+    had_previous = target.exists()
+    # Sin nuestra marca puede ser un motor que puso el usuario a mano: no se borra. Se aparta
+    # directamente fuera de la carpeta temporal, que se elimina pase lo que pase.
+    ajeno = had_previous and _read_marker(target) is None
+    if ajeno:
+        old = target.with_name(f"{target.name}-previous-{uuid.uuid4().hex[:6]}")
+    if had_previous:
+        try:
+            _rename_dir(target, old)
+        except OSError as e:
+            raise RuntimeError(
+                f"Cannot replace {target} because its files are in use. "
+                "Stop the running engine and try again."
+            ) from e
+    try:
+        _rename_dir(new, target)
+    except OSError:
+        if had_previous:
+            _rename_dir(old, target)
+        raise
+    if ajeno:
+        logger.warning(f"Había una instalación ajena o incompleta en {target}: queda en {old}")
+
+
+def _clean_stale_staging(_stop: threading.Event, target: Path) -> None:
+    """Borra restos de instalaciones interrumpidas. Solo los de hace más de un día: uno
+    reciente puede ser de otro proceso que está instalando ahora."""
+    for path in target.parent.glob(f".{target.name}-*.tmp"):
+        try:
+            if time.time() - path.stat().st_mtime > _STALE_STAGING_S:
+                shutil.rmtree(path, ignore_errors=True)
+        except OSError:
+            continue
+
+
+async def _install_engine(
+    *,
+    name: str,
+    repo: str,
+    target: Path,
+    exe_names: list[str],
+    term_options: list[list[str]],
+    excludes: list[str],
+    label_prefix: str,
+    progress: ProgressCb,
+    cancel_event: asyncio.Event | None,
+) -> Path:
+    """Instala un motor en `target` si no está completo ya. Devuelve la ruta al binario.
+
+    Todo se prepara en un directorio temporal hermano y se mueve al final, así que un corte
+    a medias nunca deja algo que parezca instalado.
+    """
+    exe = target / exe_names[0]
+    wanted = term_options[0]
+
+    async def install() -> Path:
+        async with path_lock(target):
+            if _install_complete(target, exe.name, wanted):
+                return exe
+            logger.info(f"Buscando release de {name}: opciones={term_options}")
+            if progress:
+                await progress({"phase": "lookup", "message": f"Looking up {name} releases…"})
+            await run_in_thread(_clean_stale_staging, target)
+            staging = target.parent / f".{target.name}-{uuid.uuid4().hex[:8]}.tmp"
+            staging.mkdir(parents=True)
+            try:
+                root = staging / "main"
+                cudart_root = None
+                async with httpx.AsyncClient(
+                    timeout=httpx.Timeout(60.0), follow_redirects=True
+                ) as client:
+                    tag, main, cudart = await _find_release(client, repo, term_options, excludes)
+                    await _download_archive(
+                        client, main, staging, root, progress, f"{label_prefix}main"
+                    )
+                    if cudart:
+                        cudart_root = staging / "cudart"
+                        await _download_archive(
+                            client, cudart, staging, cudart_root, progress, f"{label_prefix}cudart"
+                        )
+                info = {"release": tag, "asset": main["name"], "wanted_cuda": _wants_cuda(wanted)}
+                await run_in_thread(_finish_staging, root, cudart_root, exe_names, info)
+                await run_in_thread(_replace_dir, root, target, staging / "old")
+            finally:
+                await asyncio.to_thread(shutil.rmtree, staging, ignore_errors=True)
+            if progress:
+                await progress({"phase": "done", "path": str(exe)})
+            return exe
+
+    return await run_cancellable(install(), cancel_event, f"{name} installation cancelled")
 
 
 async def install_llamacpp(
@@ -277,91 +561,20 @@ async def install_llamacpp(
     Para builds CUDA, descarga ADEMÁS el zip cudart con las DLLs del runtime CUDA.
     Sin esas DLLs, ggml-cuda.dll falla al cargar y el motor cae a CPU silenciosamente.
     """
-    target = _llamacpp_dir()
-    exe = target / _exe_name()
-    target.mkdir(parents=True, exist_ok=True)
     terms = _llamacpp_variant_terms()
-    is_cuda = "cuda" in terms
-
-    # ¿Necesitamos algo?
-    need_main = not exe.exists()
-    need_cudart = is_cuda and not _has_cudart_dlls(target)
-    if not need_main and not need_cudart:
-        return exe
-
-    logger.info(
-        f"Buscando llama.cpp release: terms={terms} need_main={need_main} need_cudart={need_cudart}"
+    options = [terms] + ([["win", "cpu", "x64"]] if _wants_cuda(terms) else [])
+    return await _install_engine(
+        name="llama.cpp",
+        repo=LLAMACPP_REPO,
+        target=_llamacpp_dir(),
+        # Algunas releases antiguas lo nombran "server".
+        exe_names=[_exe_name(), "server.exe" if os.name == "nt" else "server"],
+        term_options=options,
+        excludes=EXCLUDE_TERMS_NEED,
+        label_prefix="",
+        progress=progress,
+        cancel_event=cancel_event,
     )
-    if progress:
-        await progress({"phase": "lookup", "message": "Buscando última release…"})
-
-    async with httpx.AsyncClient(timeout=httpx.Timeout(60.0), follow_redirects=True) as client:
-        r = await client.get(
-            f"https://api.github.com/repos/{LLAMACPP_REPO}/releases/latest",
-            headers={"Accept": "application/vnd.github+json"},
-        )
-        r.raise_for_status()
-        release = r.json()
-        tag = release.get("tag_name", "?")
-        assets = release.get("assets", [])
-
-        main_asset = _match_asset(assets, terms) if need_main else None
-        if need_main and not main_asset:
-            raise RuntimeError(f"No compatible asset found in release {tag}. Terms: {terms}")
-
-        cudart_asset = None
-        if need_cudart:
-            ref_name = (
-                main_asset["name"]
-                if main_asset
-                else (
-                    next(
-                        (
-                            a["name"]
-                            for a in assets
-                            if all(t in a["name"].lower() for t in terms)
-                            and "cudart" not in a["name"].lower()
-                        ),
-                        "",
-                    )
-                )
-            )
-            cudart_asset = _match_cudart_asset(assets, ref_name)
-            if not cudart_asset:
-                logger.warning("No se encontró asset cudart; CUDA podría no inicializarse")
-
-        if main_asset:
-            await _download_zip(
-                client, main_asset, target, progress, "main", cancel_event=cancel_event
-            )
-        if cudart_asset:
-            await _download_zip(
-                client, cudart_asset, target, progress, "cudart", cancel_event=cancel_event
-            )
-
-    # Localizar el binario (algunos releases lo nombran "server.exe")
-    candidates = [_exe_name(), "server.exe" if os.name == "nt" else "server"]
-    found = None
-    for cand in candidates:
-        found = next(target.rglob(cand), None)
-        if found:
-            break
-
-    if not found:
-        contents = sorted(p.name for p in target.rglob("*") if p.is_file())[:30]
-        raise RuntimeError(
-            f"{_exe_name()} not found after extracting. Contents: {contents or '(empty)'}"
-        )
-
-    if found.name != _exe_name():
-        renamed = found.with_name(_exe_name())
-        found.rename(renamed)
-        found = renamed
-
-    _flatten_nested_dir(found, target)
-    if progress:
-        await progress({"phase": "done", "path": str(exe)})
-    return exe
 
 
 def llamacpp_status() -> dict:
@@ -380,8 +593,8 @@ def llamacpp_status() -> dict:
 # Mismo patrón que llama.cpp: zip de binarios precompilados de las releases de GitHub +
 # zip cudart aparte con las DLLs del runtime CUDA. La diferencia está en cómo se nombran
 # los assets: sd.cpp usa "sd-master-<hash>-bin-win-cuda12-x64.zip" para CUDA y
-# "sd-master-<hash>-bin-win-avx2-x64.zip" (avx/avx2/avx512/noavx) para CPU — NO hay un
-# asset "win-x64" liso como en llama.cpp.
+# "sd-master-<hash>-bin-win-cpu-x64.zip" para CPU (las releases antiguas traían en su lugar
+# avx/avx2/avx512/noavx).
 # ---------------------------------------------------------------------------
 
 SD_REPO = "leejet/stable-diffusion.cpp"
@@ -407,20 +620,17 @@ def stablediffusion_installed() -> bool:
 
 
 def stablediffusion_fully_installed() -> bool:
-    """True si el binario + (cudart si es build CUDA) están presentes."""
-    if not stablediffusion_binary_path().exists():
-        return False
-    terms = _stablediffusion_variant_terms()
-    if any("cuda" in t for t in terms) and not _has_cudart_dlls(_stablediffusion_dir()):
-        return False
-    return True
+    """True si la instalación está completa (binario y, en CUDA, sus DLLs)."""
+    return _install_complete(
+        _stablediffusion_dir(), _sd_server_exe_name(), _stablediffusion_variant_terms()
+    )
 
 
 def _stablediffusion_variant_terms() -> list[str]:
     """Términos requeridos en el nombre del asset de sd.cpp para esta máquina.
 
-    Windows + NVIDIA → build CUDA12. Windows sin NVIDIA → build CPU AVX2 (lo más común en
-    x86-64 moderno). Linux/macOS quedan a la build estándar de su plataforma.
+    Windows + NVIDIA → build CUDA12. Windows sin NVIDIA → build CPU. Linux/macOS quedan a
+    la build estándar de su plataforma.
     """
     sysname = platform.system()
     machine = platform.machine().lower()
@@ -435,33 +645,17 @@ def _stablediffusion_variant_terms() -> list[str]:
             has_nvidia = False
         if has_nvidia:
             return ["win", "cuda12", "x64"]
-        return ["win", "avx2", "x64"]
+        return ["win", "cpu", "x64"]
     if sysname == "Darwin":
         return ["darwin", "arm64" if ("arm" in machine or machine == "aarch64") else "x64"]
     if sysname == "Linux":
-        return ["linux", "x86_64" if ("x86" in machine or machine == "x86_64") else "x64"]
-    raise RuntimeError(f"OS no soportado para stable-diffusion.cpp: {sysname}")
+        return ["linux", "arm64" if ("arm" in machine or machine == "aarch64") else "x86_64"]
+    raise RuntimeError(f"Unsupported operating system for stable-diffusion.cpp: {sysname}")
 
 
 def _match_sd_asset(assets: list[dict], terms: list[str]) -> dict | None:
-    """Asset principal de sd.cpp: incluye todos los términos, excluye builds alternativas
-    y el paquete cudart-only (sin binarios). Si la build CUDA no aparece, cae a CPU AVX2.
-    """
-    excludes = _SD_EXCLUDE_TERMS + ["cudart"]
-    for a in assets:
-        n = a["name"].lower()
-        if not n.endswith(".zip") or any(ex in n for ex in excludes):
-            continue
-        if all(t in n for t in terms):
-            return a
-    # Fallback: si pedíamos CUDA y no hay, intenta la build CPU AVX2 en la misma máquina.
-    if any("cuda" in t for t in terms):
-        cpu_terms = (
-            ["win", "avx2", "x64"] if "win" in terms else [t for t in terms if "cuda" not in t]
-        )
-        if cpu_terms != terms:
-            return _match_sd_asset(assets, cpu_terms)
-    return None
+    """Asset principal de sd.cpp para esos términos exactos, o None."""
+    return _match_asset(assets, terms, _SD_EXCLUDE_TERMS)
 
 
 async def install_stablediffusion(
@@ -469,72 +663,23 @@ async def install_stablediffusion(
 ) -> Path:
     """Descarga y extrae stable-diffusion.cpp si no existe. Devuelve ruta a `sd-server`.
 
-    Para builds CUDA descarga ADEMÁS el zip cudart con las DLLs del runtime CUDA (igual
-    que llama.cpp). Reutiliza `_download_zip` (SHA-256, anti zip-slip, progreso, reanudación).
+    Mismo camino que `install_llamacpp`, incluidas las DLLs del runtime CUDA.
     """
-    target = _stablediffusion_dir()
-    exe = target / _sd_server_exe_name()
-    target.mkdir(parents=True, exist_ok=True)
     terms = _stablediffusion_variant_terms()
-    is_cuda = any("cuda" in t for t in terms)
-
-    need_main = not exe.exists()
-    need_cudart = is_cuda and not _has_cudart_dlls(target)
-    if not need_main and not need_cudart:
-        return exe
-
-    logger.info(
-        f"Buscando stable-diffusion.cpp release: terms={terms} "
-        f"need_main={need_main} need_cudart={need_cudart}"
+    options = [terms]
+    if "win" in terms:
+        options += [t for t in (["win", "cpu", "x64"], ["win", "avx2", "x64"]) if t != terms]
+    return await _install_engine(
+        name="stable-diffusion.cpp",
+        repo=SD_REPO,
+        target=_stablediffusion_dir(),
+        exe_names=[_sd_server_exe_name()],
+        term_options=options,
+        excludes=_SD_EXCLUDE_TERMS,
+        label_prefix="sd-",
+        progress=progress,
+        cancel_event=cancel_event,
     )
-    if progress:
-        await progress({"phase": "lookup", "message": "Buscando última release de sd.cpp…"})
-
-    async with httpx.AsyncClient(timeout=httpx.Timeout(60.0), follow_redirects=True) as client:
-        r = await client.get(
-            f"https://api.github.com/repos/{SD_REPO}/releases/latest",
-            headers={"Accept": "application/vnd.github+json"},
-        )
-        r.raise_for_status()
-        release = r.json()
-        tag = release.get("tag_name", "?")
-        assets = release.get("assets", [])
-
-        main_asset = _match_sd_asset(assets, terms) if need_main else None
-        if need_main and not main_asset:
-            raise RuntimeError(f"No compatible sd.cpp asset found in release {tag}. Terms: {terms}")
-
-        cudart_asset = None
-        if need_cudart:
-            ref_name = main_asset["name"] if main_asset else ""
-            cudart_asset = _match_cudart_asset(assets, ref_name)
-            if not cudart_asset:
-                logger.warning("No se encontró cudart de sd.cpp; CUDA podría no inicializarse")
-
-        if main_asset:
-            await _download_zip(
-                client, main_asset, target, progress, "sd-main", cancel_event=cancel_event
-            )
-        if cudart_asset:
-            await _download_zip(
-                client, cudart_asset, target, progress, "sd-cudart", cancel_event=cancel_event
-            )
-
-    # Localizar el binario del server (puede quedar anidado en bin/ tras extraer).
-    found = next(target.rglob(_sd_server_exe_name()), None)
-    if not found:
-        contents = sorted(p.name for p in target.rglob("*") if p.is_file())[:30]
-        raise RuntimeError(
-            f"{_sd_server_exe_name()} not found after extracting sd.cpp. "
-            f"Contents: {contents or '(empty)'}"
-        )
-
-    # Aplanar: mover el binario y sus DLLs hermanas al directorio raíz del motor.
-    _flatten_nested_dir(found, target)
-
-    if progress:
-        await progress({"phase": "done", "path": str(exe)})
-    return exe
 
 
 def stablediffusion_status() -> dict:

@@ -193,7 +193,9 @@ async def start_engine(
     if ocupado := native_runtime.engine_in_use():
         raise HTTPException(409, f"{ocupado} Stop it or wait for it to finish.")
     try:
-        return await engine.start(req)
+        return await engine.start(req, outsider=True)
+    except native_runtime.EngineBusyError as e:
+        raise HTTPException(409, str(e)) from e
     except docker_mgr.DockerUnavailableError as e:
         raise HTTPException(503, str(e)) from e
     except NotImplementedError as e:

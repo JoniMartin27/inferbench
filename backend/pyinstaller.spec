@@ -24,7 +24,9 @@ _pkg_metadata = copy_metadata("inferbench-backend")
 _STDLIB_SANDBOX = """abc array bisect calendar cmath collections contextlib copy csv dataclasses
 datetime decimal difflib doctest enum fractions functools graphlib heapq io itertools json math
 numbers operator pprint queue random re statistics string struct textwrap threading time timeit
-traceback types typing unicodedata unittest uuid zoneinfo""".split()
+traceback types typing unicodedata unittest uuid zoneinfo
+argparse ast base64 binascii cProfile colorsys getopt hashlib hmac html inspect ipaddress keyword
+locale logging pathlib profile pstats sched secrets shlex weakref""".split()
 
 a = Analysis(
     ["main.py"],

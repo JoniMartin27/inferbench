@@ -116,18 +116,21 @@ class Engine(ABC):
         return wanted
 
     async def start(
-        self, req: StartRequest, progress: ProgressCb = None
+        self, req: StartRequest, progress: ProgressCb = None, *, outsider: bool = False
     ) -> native_runtime.ProcessStatus | docker_mgr.ContainerStatus:
         if self.is_api:
             raise ValueError(f"Engine {self.meta.id} is an API; there is nothing to start")
+        # `outsider`: quien llama no está midiendo y cede ante una medición en marcha.
         runtime = self.resolve_runtime(req)
         if runtime == "docker":
             # _start_docker es bloqueante (Docker SDK síncrono: images.pull de varios GB
             # puede tardar minutos). En un hilo para no congelar el event loop de FastAPI.
-            return await asyncio.to_thread(self._start_docker, req)
-        return await self._start_native(req, progress)
+            return await asyncio.to_thread(self._start_docker, req, outsider)
+        return await self._start_native(req, progress, outsider)
 
-    def _start_docker(self, req: StartRequest) -> docker_mgr.ContainerStatus:
+    def _start_docker(
+        self, req: StartRequest, outsider: bool = False
+    ) -> docker_mgr.ContainerStatus:
         if not self.meta.image:
             raise ValueError(f"Engine {self.meta.id} has no Docker image")
         port = req.port or self.meta.default_port
@@ -163,10 +166,11 @@ class Engine(ABC):
             environment=self.build_environment(req),
             volumes=self.build_volumes(req),
             gpu=req.gpu,
+            guard=native_runtime.check_free if outsider else None,
         )
 
     async def _start_native(
-        self, req: StartRequest, progress: ProgressCb
+        self, req: StartRequest, progress: ProgressCb, outsider: bool = False
     ) -> native_runtime.ProcessStatus:
         exe = self.native_exe()
         if hasattr(exe, "__await__"):
@@ -183,6 +187,7 @@ class Engine(ABC):
             args=await asyncio.to_thread(self.native_args, req),
             env=self.build_environment(req),
             port=port,
+            outsider=outsider,
         )
 
     def stop(self) -> native_runtime.ProcessStatus | docker_mgr.ContainerStatus:

@@ -17,7 +17,7 @@ El prototipo del artefacto inicial usaba datos fake. **El proyecto local NO debe
 FastAPI es async. Las descargas (binarios GitHub, GGUF de HF), spawn de subprocesos y operaciones Docker se hacen sin bloquear — patrón ya establecido en `core/binary_manager.py`, `core/model_manager.py`, `core/native_runtime.py`. Replica ese patrón.
 
 ### Un motor cada vez, y siempre se sabe cómo acabó (load-bearing)
-- Los motores locales comparten GPU: benchmark, calidad y Serve se excluyen con `native_runtime.in_use()` / `engine_in_use()` y responden `409`. Si añades algo que cargue un modelo, pasa por ahí: dos cargas a la vez falsean las dos medidas.
+- Los motores locales comparten GPU: benchmark, calidad y Serve se excluyen con `native_runtime.in_use()` / `engine_in_use()` y responden `409`. Quien arranca o para un motor sin estar midiendo pasa `outsider=True` (o `guard=` en Docker): el `409` se comprueba antes de descargar, y al terminar la descarga puede haber una medición. Un modelo ya servido en otro motor impide medir (`served_elsewhere()`). Si añades algo que cargue un modelo, pasa por ahí: dos cargas a la vez falsean las dos medidas.
 - Una run termina en `done`, `error`, `cancelled` o `interrupted`, y el motivo va en `benchmark_runs.error`. NO vuelvas a guardar `done` pase lo que pase.
 - Las URLs a motores usan `127.0.0.1`, nunca `localhost`: en Windows `localhost` prueba antes IPv6 y suma unos 250 ms al TTFT de cada conexión nueva (medido).
 - Un motor solo se reutiliza si coinciden fichero, proyector y opciones pedidas.
@@ -29,7 +29,7 @@ Los binarios se publican en prereleases `bNNNNN` y las nuevas cambiaron `--mlock
 En la app instalada `sys.executable` no es Python: el scorer de código relanza el binario con `--sandbox-exec`, que atiende `pyi_sandbox_hook.py` antes de que arranque nada más. Lo que el código de un modelo pueda importar tiene que estar en `_STDLIB_SANDBOX` (`pyinstaller.spec`).
 
 ### Secretos
-API keys de cloud (OpenAI/Anthropic/etc.) van por `keyring` (ya es dependencia). No las metas a SQLite ni a archivos de config en plano.
+API keys de cloud (OpenAI/Anthropic/etc.) van por `keyring` (ya es dependencia). No las metas a SQLite ni a archivos de config en plano: lo que se guarda de un request excluye `core.benchmark.SECRETOS`.
 
 ### No satures la GPU del display (load-bearing)
 vLLM/SGLang/TGI pre-asignan `fracción · VRAM_total`. En un equipo de UNA GPU que también pinta la pantalla, pedir demasiado **ahoga al compositor → cortes de vídeo y cuelgues** (pasó de verdad). Por eso:

@@ -652,6 +652,7 @@ def plan_launch(
     kv_v: str,
     kv_in_ram: bool = False,
     ctx: int | None = None,
+    extra_gb: float = 0.0,
 ) -> LaunchPlan:
     """Plan de arranque nativo, el mismo para el benchmark y para Serve.
 
@@ -662,7 +663,7 @@ def plan_launch(
     ese motor ocupaba cuenta como gastada.
 
     `ctx`: contexto fijado por el usuario. Manda sobre el calculado, y las capas se
-    recalculan para él.
+    recalculan para él. `extra_gb`: lo que ocupa además del modelo (el proyector de visión).
     """
     snap = compat.HardwareSnapshot.from_hardware(hw)
     libre: float | None = native_vram_budget_gb()
@@ -670,6 +671,8 @@ def plan_launch(
         # 0 quiere decir dos cosas: «no se puede medir» o «no queda nada». En la segunda no
         # se puede planificar con la VRAM total.
         libre = 0.01 if gpu_memory_gb()[1] > 0 else None
+    elif extra_gb:
+        libre = max(0.01, libre - extra_gb)
     moe = _estimate_moe_offload(
         model, snap, quant, vram_budget_gb=libre, context_len=0 if kv_in_ram else ctx
     )

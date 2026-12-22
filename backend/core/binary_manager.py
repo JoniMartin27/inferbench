@@ -305,6 +305,61 @@ def _flatten_nested_dir(found: Path, target: Path) -> None:
         item.rename(dest)
 
 
+_FETCH_RETRIES = 5  # fallos seguidos sin avanzar
+_FETCH_BACKOFF_S = 1.5
+_CHUNK = 131072
+
+
+async def _fetch_archive(
+    client: httpx.AsyncClient, asset: dict, archive: Path, progress: ProgressCb, label: str
+) -> str:
+    """Baja el asset a `archive` y devuelve su sha256. Un corte se reanuda donde se quedó."""
+    url, name, size = asset["browser_download_url"], asset["name"], asset.get("size", 0)
+    downloaded, last_pct, failures = 0, -1.0, 0
+    hasher = hashlib.sha256()
+    with open(archive, "wb") as f:
+        while True:
+            inicio = downloaded
+            headers = {"Range": f"bytes={downloaded}-"} if downloaded else {}
+            try:
+                async with client.stream("GET", url, headers=headers) as resp:
+                    resp.raise_for_status()
+                    # Tras seguir redirects, el host final también debe ser de GitHub.
+                    if not _is_trusted_dl_host(str(resp.url)):
+                        raise RuntimeError(f"Download redirected to an untrusted host: {resp.url}")
+                    if downloaded and resp.status_code != 206:  # no reanuda: desde cero
+                        f.seek(0)
+                        f.truncate()
+                        inicio = downloaded = 0
+                        hasher = hashlib.sha256()
+                    async for chunk in resp.aiter_bytes(chunk_size=_CHUNK):
+                        f.write(chunk)
+                        hasher.update(chunk)
+                        downloaded += len(chunk)
+                        pct = round(downloaded / size * 100, 1) if size else 0.0
+                        if progress and size and abs(pct - last_pct) >= 0.5:
+                            await progress(
+                                {
+                                    "phase": "download",
+                                    "label": label,
+                                    "name": name,
+                                    "downloaded": downloaded,
+                                    "size": size,
+                                    "pct": pct,
+                                }
+                            )
+                            last_pct = pct
+                return hasher.hexdigest()
+            except httpx.HTTPError as e:
+                code = e.response.status_code if isinstance(e, httpx.HTTPStatusError) else None
+                failures = 1 if downloaded > inicio else failures + 1
+                if (code and code < 500 and code not in (408, 429)) or failures > _FETCH_RETRIES:
+                    raise
+                espera = _FETCH_BACKOFF_S * 2 ** (failures - 1)
+                logger.warning(f"Corte al bajar {name} ({e!r}); reintento en {espera:.0f} s")
+                await asyncio.sleep(espera)
+
+
 async def _download_archive(
     client: httpx.AsyncClient,
     asset: dict,
@@ -331,38 +386,11 @@ async def _download_archive(
         )
 
     archive = work_dir / Path(name).name
-    downloaded = 0
-    last_pct = -1.0
-    hasher = hashlib.sha256()
     try:
-        with open(archive, "wb") as f:
-            async with client.stream("GET", url) as resp:
-                resp.raise_for_status()
-                # Tras seguir redirects, el host final también debe ser de GitHub.
-                if not _is_trusted_dl_host(str(resp.url)):
-                    raise RuntimeError(f"Download redirected to an untrusted host: {resp.url}")
-                async for chunk in resp.aiter_bytes(chunk_size=131072):
-                    f.write(chunk)
-                    hasher.update(chunk)
-                    downloaded += len(chunk)
-                    if progress and size:
-                        pct = round(downloaded / size * 100, 1)
-                        if pct - last_pct >= 0.5:
-                            await progress(
-                                {
-                                    "phase": "download",
-                                    "label": label,
-                                    "name": name,
-                                    "downloaded": downloaded,
-                                    "size": size,
-                                    "pct": pct,
-                                }
-                            )
-                            last_pct = pct
+        actual_digest = await _fetch_archive(client, asset, archive, progress, label)
 
         # Si GitHub publicó el digest, debe casar. Si no, la descarga está corrupta o el
         # asset manipulado: se aborta sin extraer nada.
-        actual_digest = hasher.hexdigest()
         if expected_digest:
             if actual_digest != expected_digest:
                 raise RuntimeError(
@@ -442,12 +470,18 @@ def _replace_dir(_stop: threading.Event, new: Path, target: Path, old: Path) -> 
                 f"Cannot replace {target} because its files are in use. "
                 "Stop the running engine and try again."
             ) from e
+    # Sin nuestra marca puede ser un motor que puso el usuario a mano: no se borra.
+    ajeno = had_previous and _read_marker(old) is None
     try:
         _rename_dir(new, target)
     except OSError:
         if had_previous:
             _rename_dir(old, target)
         raise
+    if ajeno:
+        copia = target.with_name(f"{target.name}-previous-{uuid.uuid4().hex[:6]}")
+        _rename_dir(old, copia)
+        logger.warning(f"Había una instalación ajena o incompleta en {target}: queda en {copia}")
 
 
 def _clean_stale_staging(_stop: threading.Event, target: Path) -> None:

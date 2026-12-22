@@ -108,7 +108,7 @@ async def wait_engine_ready(
                     raise RuntimeError(f"The {engine_id} engine died while starting up{detalle}")
             if container is not None:
                 estado_c = await asyncio.to_thread(docker_mgr.status, container)
-                if estado_c.state in ("exited", "dead"):
+                if estado_c.state in ("exited", "dead", "missing"):
                     raise RuntimeError(
                         f"The {container} container stopped while starting up: "
                         f"{await asyncio.to_thread(_final_del_log, container)}"

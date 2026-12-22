@@ -177,6 +177,10 @@ def supports_vision(engine: str, model: Model | None, local_path: str | None = N
     return False
 
 
+# Lo que nunca se guarda en el historial: la clave del motor y la del juez.
+SECRETOS = {"api_key": True, "judge": {"api_key"}}
+
+
 class BenchmarkRequest(BaseModel):
     engine: str
     model: str
@@ -572,6 +576,12 @@ class BenchmarkRunner:
             if ocupado := native_runtime.engine_in_use():
                 await self.emit({"type": "log", "level": "error", "text": ocupado})
                 await self._finish(error=f"{ocupado} Stop it or wait for it to finish.")
+                await self.emit({"type": "_eof"})
+                return
+            if servido := native_runtime.served_elsewhere(self.req.engine):
+                await self._finish(
+                    error=f"The Serve tab is serving {servido} on the same GPU. Stop it there first."
+                )
                 await self.emit({"type": "_eof"})
                 return
         uso = (
@@ -1133,6 +1143,7 @@ class BenchmarkRunner:
                 kv_v=kv_v,
                 kv_in_ram=kv_in_ram,
                 ctx=max(256, int(ctx_pedido)) if ctx_pedido else None,
+                extra_gb=mmproj_path.stat().st_size / 1024**3 if mmproj_path else 0.0,
             )
             ctx, ngl, ngl_mode, moe = plan.ctx, plan.ngl, plan.ngl_mode, plan.moe_offload
             presupuesto = plan.vram_budget_gb

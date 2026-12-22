@@ -64,7 +64,7 @@ Aplicación local multiplataforma (Windows / macOS / Linux) que permite:
 ```
 inferbench/
 ├── PROJECT_BRIEF.md       # este documento
-├── CLAUDE.md              # instrucciones para Claude Code
+├── AGENTS.md              # instrucciones para agentes
 ├── README.md
 ├── package.json           # workspace raíz (electron-builder, scripts)
 ├── .gitignore

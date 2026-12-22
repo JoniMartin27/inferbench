@@ -174,6 +174,9 @@ def _sandbox_env() -> dict[str, str]:
     }
 
 
+_FUTURE_RE = re.compile(r"^from __future__ import [\w, ]+", re.MULTILINE)
+
+
 def _ejecuta(cmd: list[str], cwd: str, timeout: float) -> str:
     """Salida estándar de `cmd`, o cadena vacía si no arranca o agota el tiempo.
 
@@ -222,8 +225,17 @@ async def _quality_code(output: str, tests: list[str], timeout: float = 10.0) ->
     code = _extract_code(output)
     if not code.strip() or not tests:
         return 0.0
+    # `from __future__` solo vale al principio del fichero, y delante va el preámbulo.
+    futuros = "\n".join(_FUTURE_RE.findall(code))
+    code = _FUTURE_RE.sub("", code)
     runner = (
-        _SANDBOX_PREAMBLE + "\n" + code + "\n\n__tests = " + repr(list(tests)) + "\n"
+        f"{futuros}\n"
+        + _SANDBOX_PREAMBLE
+        + "\n"
+        + code
+        + "\n\n__tests = "
+        + repr(list(tests))
+        + "\n"
         "__p = 0\n"
         "for __t in __tests:\n"
         "    try:\n"

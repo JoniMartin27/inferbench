@@ -233,7 +233,8 @@ export function Switch({ checked, onChange, label, help, disabled, hideLabel, cl
 export function Checkbox({ checked, onChange, label, help, disabled, hideLabel, meta, className }) {
   const id = useId();
   return (
-    <div className={cx("flex items-start gap-3", disabled && "opacity-60", className)}>
+    <div className={cx("flex items-start gap-3", className)}>
+      {/* Desactivada: se apaga la casilla, no el texto, que es donde se explica por qué. */}
       <RxCheckbox.Root
         id={id}
         checked={checked}
@@ -241,7 +242,7 @@ export function Checkbox({ checked, onChange, label, help, disabled, hideLabel, 
         disabled={disabled}
         aria-label={hideLabel ? label : undefined}
         aria-describedby={help ? `${id}-help` : undefined}
-        className="relative mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border border-control bg-surface after:absolute after:-inset-1.5 disabled:cursor-not-allowed data-[state=checked]:border-accent data-[state=indeterminate]:border-accent data-[state=checked]:bg-accent data-[state=indeterminate]:bg-accent"
+        className="relative mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border border-control bg-surface after:absolute after:-inset-1.5 disabled:cursor-not-allowed disabled:opacity-60 data-[state=checked]:border-accent data-[state=indeterminate]:border-accent data-[state=checked]:bg-accent data-[state=indeterminate]:bg-accent"
       >
         <RxCheckbox.Indicator className="text-accent-on">
           {checked === "indeterminate" ? <span className="block h-0.5 w-2.5 bg-current" /> : <Check size={15} strokeWidth={3} aria-hidden />}
@@ -250,7 +251,9 @@ export function Checkbox({ checked, onChange, label, help, disabled, hideLabel, 
       {!hideLabel && (
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <label htmlFor={id}>{label}</label>
+            <label htmlFor={id} className={cx(disabled && "text-muted")}>
+              {label}
+            </label>
             {meta}
           </div>
           {help && (
@@ -285,8 +288,8 @@ export function RadioCards({ value, onChange, options, label, columns = "" }) {
             key={o.value}
             className={cx(
               "relative flex items-start gap-3 rounded-xl border p-3.5 transition-colors",
-              o.value === value ? "border-accent bg-accent-soft" : "border-line bg-surface hover:border-control",
-              o.disabled && "opacity-60",
+              o.value === value ? "border-accent bg-accent-soft" : "border-line bg-surface",
+              o.value !== value && !o.disabled && "hover:border-control",
             )}
           >
             <RadioGroup.Item
@@ -295,13 +298,13 @@ export function RadioCards({ value, onChange, options, label, columns = "" }) {
               disabled={o.disabled}
               aria-describedby={o.help ? `${id}-help` : undefined}
               // Toda la tarjeta es zona de pulsación.
-              className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-control bg-surface after:absolute after:inset-0 after:rounded-xl disabled:cursor-not-allowed data-[state=checked]:border-accent"
+              className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-control bg-surface after:absolute after:inset-0 after:rounded-xl disabled:cursor-not-allowed disabled:opacity-60 data-[state=checked]:border-accent"
             >
               <RadioGroup.Indicator className="h-2.5 w-2.5 rounded-full bg-accent" />
             </RadioGroup.Item>
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <label htmlFor={id} className="font-semibold">
+                <label htmlFor={id} className={cx("font-semibold", o.disabled && "text-muted")}>
                   {o.label}
                 </label>
                 {o.meta}

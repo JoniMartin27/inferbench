@@ -57,7 +57,9 @@ _CLIENT_HEADERS = {"x-inferbench-client": "mcp"}
 
 
 def backend_url() -> str:
-    return os.environ.get("INFERBENCH_BACKEND_URL", "http://127.0.0.1:7777").rstrip("/")
+    # Por HTTP, este servidor vive dentro del backend: su puerto es el del backend.
+    puerto = os.environ.get("INFERBENCH_PORT", "7777")
+    return os.environ.get("INFERBENCH_BACKEND_URL", f"http://127.0.0.1:{puerto}").rstrip("/")
 
 
 async def _get(path: str, params: dict[str, Any] | None = None) -> Any:
@@ -316,24 +318,41 @@ def get_server():
     return _SERVER
 
 
-def http_app():
-    """ASGI app del transporte streamable-http (para montar bajo /mcp en FastAPI).
+_HTTP_APP: Any = None  # la app del transporte que está atendiendo ahora
 
-    OJO: este sub-app trae su propio lifespan (arranca el StreamableHTTPSessionManager).
-    Starlette NO ejecuta el lifespan de un sub-app montado, así que main.py DEBE encadenar
-    `session_manager_lifespan()` en el lifespan de la app FastAPI raíz. Si no, las
-    peticiones a /mcp fallan con "Task group is not initialized".
-    """
+
+def _build_http_app():
+    """ASGI app del transporte streamable-http, con un gestor de sesiones recién creado."""
+    global _HTTP_APP
     server = get_server()
     try:
         # mcp >= 2: la ruta y la seguridad del transporte se pasan aquí, no al constructor.
-        return server.streamable_http_app(
+        _HTTP_APP = server.streamable_http_app(
             streamable_http_path="/",
             transport_security=_transport_security(),
         )
     except TypeError:
         # mcp 1.x: ya iban en el constructor y este método no acepta kwargs.
-        return server.streamable_http_app()
+        # Reutiliza su gestor de sesiones, que solo se puede arrancar una vez.
+        server._session_manager = None
+        _HTTP_APP = server.streamable_http_app()
+
+
+def http_app():
+    """App para montar bajo /mcp en FastAPI. Delega en la que haya arrancado el lifespan.
+
+    OJO: Starlette NO ejecuta el lifespan de un sub-app montado, así que main.py DEBE
+    encadenar `session_manager_lifespan()` en el de la app raíz. Y lo que se monta no puede
+    ser la app del SDK directamente: en mcp 2.x cada `streamable_http_app()` crea OTRO gestor
+    de sesiones, así que se montaba uno y se arrancaba otro, y toda petición a /mcp moría con
+    "Task group is not initialized".
+    """
+    _build_http_app()  # si el SDK no sirve, que se sepa al montar
+
+    async def entrada(scope, receive, send) -> None:
+        await _HTTP_APP(scope, receive, send)
+
+    return entrada
 
 
 def session_manager_lifespan():
@@ -342,9 +361,8 @@ def session_manager_lifespan():
     Pensado para encadenarse en el lifespan de la app FastAPI raíz:
         async with mcp_server.session_manager_lifespan():
             yield
-    Llama primero a http_app() (crea el session manager de forma perezosa).
     """
-    http_app()  # asegura que el session manager existe
+    _build_http_app()
     return get_server().session_manager.run()
 
 

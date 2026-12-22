@@ -118,3 +118,29 @@ def test_el_handshake_anuncia_la_version_de_inferbench_no_la_del_sdk():
         f"({esperada!r}); el usuario lo ve en su cliente MCP"
     )
     assert not str(anunciada).startswith("1."), "eso es la versión del SDK de mcp"
+
+
+@pytest.mark.parametrize("arranque", [1, 2])
+def test_el_transporte_http_atiende_un_handshake(arranque):
+    """Con el lifespan de verdad y dos arranques: se montaba un gestor y se arrancaba otro."""
+    from fastapi.testclient import TestClient
+
+    from main import app
+
+    with TestClient(app) as client:
+        r = client.post(
+            "/mcp/",
+            headers={"accept": "application/json, text/event-stream", "host": "127.0.0.1:7777"},
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "clientInfo": {"name": "test", "version": "0"},
+                },
+            },
+        )
+    assert r.status_code == 200, r.text
+    assert '"name":"inferbench"' in r.text.replace(" ", "")

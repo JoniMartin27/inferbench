@@ -46,6 +46,8 @@ Todos los cambios notables de InferBench. El formato sigue
 - Serve elige una cuantización que exista en el repositorio del modelo.
 - Al cerrar la app se paran los motores y contenedores que arrancó.
 - Los contenedores de TGI y Ollama guardan los modelos entre arranques.
+- **MCP por HTTP** respondía `500` a todo con la versión 2 del SDK, que es la que lleva la app.
+  Además, sus herramientas ya no buscan el backend en el 7777 si está en otro puerto.
 
 ### Seguridad
 - La API rechaza peticiones de páginas web ajenas: CORS les impedía leer la respuesta, no enviar

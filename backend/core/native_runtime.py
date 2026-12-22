@@ -61,6 +61,23 @@ def engine_in_use() -> str | None:
     return _IN_USE[0][1] if _IN_USE else None
 
 
+class EngineBusyError(RuntimeError):
+    """Hay una medición en marcha y quien pide el motor no es quien mide."""
+
+
+def check_free() -> None:
+    if ocupado := engine_in_use():
+        raise EngineBusyError(f"{ocupado} Stop it or wait for it to finish.")
+
+
+def served_elsewhere(engine_id: str) -> str | None:
+    """Modelo que Serve mantiene cargado en OTRO motor, o None."""
+    for otro, info in list(_LOADED.items()):
+        if otro != engine_id and info.get("served") and status(otro).state == "running":
+            return info.get("model")
+    return None
+
+
 _HELP: dict[tuple[str, int], str] = {}  # (ruta, mtime) → salida de `--help`
 
 
@@ -100,8 +117,9 @@ def memory_flags(exe: Path | None, *, mlock: bool, no_mmap: bool) -> list[str]:
 
 def stop_all() -> None:
     """Para todos los motores que ha arrancado este proceso (al cerrar la app)."""
-    for engine_id in list(_PROCS):
-        stop(engine_id)
+    with _LOCK:  # un start() a medias aún no está en _PROCS: hay que esperarlo
+        for engine_id in list(_PROCS):
+            _stop(engine_id)
 
 
 def _port_busy(port: int) -> bool:
@@ -153,8 +171,16 @@ def start(
     args: list[str],
     env: dict[str, str] | None = None,
     port: int | None = None,
+    outsider: bool = False,
 ) -> ProcessStatus:
+    """`outsider`: quien llama no está midiendo, así que cede si hay una medición en marcha.
+
+    Se comprueba aquí, ya con el candado, porque entre el 409 de la API y este punto puede
+    haber una descarga de minutos.
+    """
     with _LOCK:
+        if outsider:
+            check_free()
         return _start(engine_id, exe=exe, args=args, env=env, port=port)
 
 
@@ -206,8 +232,10 @@ def _start(
     return st
 
 
-def stop(engine_id: str) -> ProcessStatus:
+def stop(engine_id: str, *, outsider: bool = False) -> ProcessStatus:
     with _LOCK:
+        if outsider:
+            check_free()
         return _stop(engine_id)
 
 

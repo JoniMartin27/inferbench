@@ -17,6 +17,7 @@ if sys.argv[1:2] == ["--sandbox-exec"] and len(sys.argv) == 3:
             _flujo.reconfigure(encoding="utf-8", errors="replace")
     with open(sys.argv[2], encoding="utf-8") as _f:
         _codigo = _f.read()
+    sys.argv = sys.argv[2:]  # como al ejecutar el script con Python (unittest.main() lo lee)
     _estado = 0
     try:
         exec(compile(_codigo, "candidate.py", "exec"), {"__name__": "__main__"})

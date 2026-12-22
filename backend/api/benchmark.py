@@ -15,7 +15,7 @@ from sse_starlette.sse import EventSourceResponse
 from pydantic import BaseModel, Field
 
 from core import lookspan
-from core.benchmark import API_ENGINES, BenchmarkRequest, BenchmarkRunner
+from core.benchmark import SECRETOS, API_ENGINES, BenchmarkRequest, BenchmarkRunner
 from core.hardware import detect_hardware
 from db import BenchmarkResult, BenchmarkRun, get_session
 from modules import state as module_state
@@ -80,7 +80,7 @@ async def start_run(req: BenchmarkRequest) -> dict[str, str]:
                 ts=int(time.time()),
                 engine=req.engine,
                 hw_json=detect_hardware().model_dump_json(),
-                opts_json=req.model_dump_json(exclude={"api_key"}),
+                opts_json=req.model_dump_json(exclude=SECRETOS),
                 notes=req.notes,
                 status="running",
             )
@@ -313,7 +313,7 @@ async def start_sweep(req: SweepRequest) -> StartSweepResponse:
                             ts=int(time.time()),
                             engine=sub_req.engine,
                             hw_json=detect_hardware().model_dump_json(),
-                            opts_json=sub_req.model_dump_json(exclude={"api_key"}),
+                            opts_json=sub_req.model_dump_json(exclude=SECRETOS),
                             notes=f"[sweep {sweep_id}] {sub_req.notes}".strip(),
                             status="running",
                         )

@@ -8,7 +8,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 from api import benchmark as benchmark_api
-from core import docker_mgr, native_runtime
+from core import docker_mgr, native_runtime, serve
 
 router = APIRouter(prefix="/api/system", tags=["system"])
 
@@ -20,6 +20,7 @@ class ShutdownResponse(BaseModel):
 async def shutdown_engines() -> None:
     """Cancela lo que se esté midiendo y para los motores que ha arrancado este proceso."""
     benchmark_api.cancel_all()
+    serve.get_manager().cancel_load()
     await asyncio.gather(
         asyncio.to_thread(native_runtime.stop_all), asyncio.to_thread(docker_mgr.stop_all)
     )

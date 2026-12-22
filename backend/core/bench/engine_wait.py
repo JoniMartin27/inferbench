@@ -87,6 +87,7 @@ async def wait_engine_ready(
     """
     deadline = time.time() + timeout
     last_err = None
+    ausente = 0  # la lista de contenedores va cacheada: una sola falta puede ser vieja
     async with httpx.AsyncClient(timeout=httpx.Timeout(5.0)) as client:
         while time.time() < deadline:
             if cancelled is not None and cancelled.is_set():
@@ -108,7 +109,8 @@ async def wait_engine_ready(
                     raise RuntimeError(f"The {engine_id} engine died while starting up{detalle}")
             if container is not None:
                 estado_c = await asyncio.to_thread(docker_mgr.status, container)
-                if estado_c.state in ("exited", "dead"):
+                ausente = ausente + 1 if estado_c.state == "missing" else 0
+                if estado_c.state in ("exited", "dead") or ausente >= 3:
                     raise RuntimeError(
                         f"The {container} container stopped while starting up: "
                         f"{await asyncio.to_thread(_final_del_log, container)}"

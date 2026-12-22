@@ -37,6 +37,13 @@ CASOS = {
         ["f(2) == 4"],
         100,
     ),
+    "unittest": (
+        "from __future__ import annotations\nimport unittest\n"
+        "class T(unittest.TestCase):\n    def test_a(self): pass\n"
+        "unittest.main(exit=False)\ndef f(n): return n",
+        ["f(1) == 1"],
+        100,
+    ),
     "a medias": ("def f(n): return 4", ["f(2) == 4", "f(3) == 6"], 50),
     "unicode": ("def f(n):\n    print('ñ → 日本')\n    return n", ["f(1) == 1"], 100),
     "procesos": ("import os\ndef f(n):\n    os.system('echo')\n    return n", ["f(1) == 1"], 0),

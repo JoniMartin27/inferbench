@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
 
 from loguru import logger
 from pydantic import BaseModel
@@ -19,6 +19,8 @@ except ImportError:  # docker SDK no instalado
 
 
 CONTAINER_PREFIX = "inferbench-"
+_RUN_LOCK = threading.Lock()  # crear un contenedor y parar todos no se pueden cruzar
+_cierres = 0  # veces que se ha pedido parar todo
 _STARTED: set[str] = set()  # motores cuyo contenedor ha arrancado este proceso
 
 
@@ -228,22 +230,17 @@ def start(
     volumes: dict[str, dict[str, str]] | None = None,
     gpu: bool = True,
     pull_if_missing: bool = True,
+    guard: Callable[[], None] | None = None,
 ) -> ContainerStatus:
     """Arranca un contenedor (eliminando uno previo con el mismo nombre).
 
     `ports`: mapping container_port -> host_port  ej. {"8080/tcp": 8080}
     `volumes`: docker SDK style {"/host/path": {"bind": "/cont/path", "mode": "ro"}}
+    `guard`: se llama con la imagen ya descargada; si lanza, no se toca ningún contenedor.
     """
+    cierres = _cierres
     c = _client()
     name = container_name(engine_id)
-
-    # Limpiar previo
-    try:
-        existing = c.containers.get(name)
-        logger.info(f"Removiendo contenedor previo {name} ({existing.status})")
-        existing.remove(force=True)
-    except NotFound:
-        pass
 
     # Pull si falta la imagen
     if pull_if_missing:
@@ -268,7 +265,6 @@ def start(
         volumes=volumes or {},
         restart_policy={"Name": "no"},
     )
-    got_gpu = gpu
 
     def _quitar_a_medias() -> None:
         # `run` crea y luego arranca: si falla lo segundo, el contenedor ya existe y el
@@ -278,24 +274,40 @@ def start(
         except Exception:  # noqa: BLE001 - no llegó a crearse
             pass
 
-    try:
-        cnt = c.containers.run(device_requests=device_requests, **run_kwargs)
-    except APIError as e:
-        # Si falla por GPU, reintentar sin GPU. El motor construyó su comando/flags
-        # asumiendo GPU (ver engines/*): el caller debe poder distinguir este caso vía
-        # el campo `gpu` de la respuesta, no solo por el log.
-        if gpu and "could not select device driver" in str(e).lower():
+    def _lanzar():
+        try:
+            return c.containers.run(device_requests=device_requests, **run_kwargs), gpu
+        except APIError as e:
+            # Si falla por GPU, reintentar sin GPU. El motor construyó su comando/flags
+            # asumiendo GPU (ver engines/*): el caller debe poder distinguir este caso vía
+            # el campo `gpu` de la respuesta, no solo por el log.
+            if not gpu or "could not select device driver" not in str(e).lower():
+                raise
             logger.warning(
                 f"GPU runtime no disponible para {name}, arrancando en CPU "
                 f"(el motor podría no funcionar bien sin flags de CPU dedicados)"
             )
-            got_gpu = False
             _quitar_a_medias()
-            cnt = c.containers.run(**run_kwargs)
-        else:
+            return c.containers.run(**run_kwargs), False
+
+    with _RUN_LOCK:
+        if cierres != _cierres:  # la app se ha cerrado durante la descarga de la imagen
+            raise RuntimeError(f"{engine_id} was not started: InferBench is shutting down.")
+        if guard:
+            guard()
+        _STARTED.add(engine_id)  # antes de crearlo: si la app se cierra ahora, hay que pararlo
+        try:
+            existing = c.containers.get(name)
+            logger.info(f"Removiendo contenedor previo {name} ({existing.status})")
+            existing.remove(force=True)
+        except NotFound:
+            pass
+        try:
+            cnt, got_gpu = _lanzar()
+        except Exception:
             _quitar_a_medias()
+            _STARTED.discard(engine_id)
             raise
-    _STARTED.add(engine_id)
     cnt.reload()
     invalidate_containers()  # el estado acaba de cambiar: la instantánea ya no vale
     return ContainerStatus(
@@ -310,11 +322,14 @@ def start(
 
 def stop_all() -> None:
     """Para los contenedores que ha arrancado este proceso (al cerrar la app)."""
-    for engine_id in list(_STARTED):
-        try:
-            stop(engine_id)
-        except Exception as e:  # noqa: BLE001 - al cerrar hay que intentarlo con todos
-            logger.warning(f"no se pudo parar {engine_id}: {e}")
+    global _cierres
+    with _RUN_LOCK:
+        _cierres += 1
+        for engine_id in list(_STARTED):
+            try:
+                stop(engine_id)
+            except Exception as e:  # noqa: BLE001 - al cerrar hay que intentarlo con todos
+                logger.warning(f"no se pudo parar {engine_id}: {e}")
 
 
 def stop(engine_id: str, *, remove: bool = True, timeout: int = 10) -> ContainerStatus:

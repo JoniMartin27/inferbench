@@ -29,6 +29,10 @@ Todos los cambios notables de InferBench. El formato sigue
   se piden otros.
 
 ### Corregido
+- Serve ya no acaba en CPU cuando un benchmark ha dejado su motor encendido, y un arranque que se
+  retrasa por una descarga no para la medición que haya empezado mientras tanto.
+- Al reinstalar un motor, una carpeta que no instaló la app se conserva con otro nombre.
+- El scorer de código aprueba soluciones correctas que usan `from __future__`.
 - **TTFT inflado unos 250 ms en Windows**: las conexiones al motor iban por `localhost`, que
   prueba antes IPv6. Las cifras de TTFT anteriores no son comparables con las nuevas.
 - **Instalar llama.cpp**: funciona con las versiones que hoy se publican (prereleases, `tar.gz`,
@@ -58,6 +62,8 @@ Todos los cambios notables de InferBench. El formato sigue
 
 ### Seguridad
 - La ventana de la app lleva política de contenido (CSP) y no puede navegar a otras páginas.
+- La clave del juez de calidad ya no se guarda en el historial, y se borra de las filas antiguas
+  que la tuvieran.
 - La API rechaza peticiones de páginas web ajenas: CORS les impedía leer la respuesta, no enviar
   la orden.
 

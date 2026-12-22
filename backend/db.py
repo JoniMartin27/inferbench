@@ -136,6 +136,14 @@ def _migrate() -> None:
             for col, sqltype in columnas:
                 if col not in existing:
                     conn.execute(text(f"ALTER TABLE {tabla} ADD COLUMN {col} {sqltype}"))
+        # Las versiones viejas guardaban la clave del juez en claro.
+        conn.execute(
+            text(
+                "UPDATE benchmark_runs SET opts_json = json_remove(opts_json, '$.judge.api_key') "
+                "WHERE CASE WHEN json_valid(opts_json) "
+                "THEN json_extract(opts_json, '$.judge.api_key') END IS NOT NULL"
+            )
+        )
 
 
 def _runs_con_resultados_completos(conn, estado: str) -> list[str]:

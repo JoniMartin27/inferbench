@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import socket
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -56,14 +57,20 @@ def test_si_no_se_puede_leer_la_ayuda_se_usan_las_opciones_de_siempre():
 # --- Plan de arranque --------------------------------------------------------------------
 
 
-def _plan(monkeypatch, libre, total, ctx=None):
+def _plan(monkeypatch, libre, total, ctx=None, extra_gb=0.0):
     from core.hardware import detect_hardware
 
     monkeypatch.setattr(optimizer, "native_vram_budget_gb", lambda: libre)
     monkeypatch.setattr(optimizer, "gpu_memory_gb", lambda: (libre, total))
     hw = detect_hardware().model_copy(update={"primary_vram_gb": 8.0, "ram_gb": 32.0})
     return optimizer.plan_launch(
-        get_model("llama-3.1-8b"), hw, quant="Q4_K_M", kv_k="f16", kv_v="f16", ctx=ctx
+        get_model("llama-3.1-8b"),
+        hw,
+        quant="Q4_K_M",
+        kv_k="f16",
+        kv_v="f16",
+        ctx=ctx,
+        extra_gb=extra_gb,
     )
 
 
@@ -130,7 +137,11 @@ def test_una_web_ajena_no_puede_dar_ordenes(monkeypatch):
     ajena = {"origin": "https://ejemplo.com"}
     assert client.post("/api/system/shutdown", headers=ajena).status_code == 403
     assert client.post("/api/serve/unload", headers=ajena).status_code == 403
-    for propia in ("http://localhost:5173", "http://127.0.0.1:7777", "app://.", "null"):
+    # `null`: un iframe aislado, que cualquier web puede crear.
+    for mala in ("null", "http://[::1", "http://localhost.ejemplo.com"):
+        r = client.post("/api/system/shutdown", headers={"origin": mala})
+        assert r.status_code == 403, mala
+    for propia in ("http://localhost:5173", "http://127.0.0.1:7777", "app://.", "file://"):
         r = client.get("/api/modules", headers={"origin": propia})
         assert r.status_code == 200, propia
 
@@ -263,7 +274,7 @@ def test_serve_respeta_la_cuantizacion_pedida(monkeypatch):
 
 def test_serve_parado_no_mata_el_motor_de_un_benchmark(monkeypatch):
     paradas = []
-    monkeypatch.setattr(native_runtime, "stop", lambda e: paradas.append(e))
+    monkeypatch.setattr(native_runtime, "stop", lambda e, outsider=False: paradas.append(e))
     mgr = serve.ServeManager()
     for cargado, esperado in (({"model": "x"}, []), ({"model": "x", "served": True}, ["llamacpp"])):
         paradas.clear()
@@ -401,3 +412,210 @@ def test_parar_en_la_cola_no_espera_a_la_otra_ejecucion(monkeypatch):
     monkeypatch.setattr(bench_api.module_state, "is_enabled", lambda _m: False)
     db.init_db()
     assert asyncio.run(prueba()).outcome == "cancelled"
+
+
+# --- Quien no mide cede ante quien mide, también a mitad de camino -----------------------
+
+
+def test_un_arranque_que_llega_tarde_no_pisa_una_medicion():
+    """El 409 de la API se comprueba antes de descargar: hay que repetirlo al arrancar."""
+    exe, args = Path(sys.executable), ["-c", "import time; time.sleep(60)"]
+    with native_runtime.in_use("motor-test", "A benchmark is running."):
+        native_runtime.start("motor-test", exe=exe, args=args)
+        try:
+            with pytest.raises(native_runtime.EngineBusyError):
+                native_runtime.start("motor-test", exe=exe, args=args, outsider=True)
+            with pytest.raises(native_runtime.EngineBusyError):
+                native_runtime.stop("motor-test", outsider=True)
+            assert native_runtime.status("motor-test").state == "running"
+        finally:
+            native_runtime.stop("motor-test")
+
+
+def test_un_contenedor_que_llega_tarde_no_pisa_una_medicion(monkeypatch):
+    falso, _ = _arranca_docker(monkeypatch, "da igual")
+    falso.existe = True  # el de la medición
+    with native_runtime.in_use("vllm", "A benchmark is running."):
+        with pytest.raises(native_runtime.EngineBusyError):
+            docker_mgr.start("vllm", "img", pull_if_missing=False, guard=native_runtime.check_free)
+    assert falso.existe
+
+
+def test_la_api_de_motores_se_identifica_como_ajena(monkeypatch):
+    visto = {}
+
+    async def start(req, progress=None, **kw):
+        visto.update(kw)
+        raise native_runtime.EngineBusyError("A benchmark is running.")
+
+    monkeypatch.setattr(get_engine("llamacpp"), "start", start)
+    assert client.post("/api/engines/llamacpp/start", json={}).status_code == 409
+    assert visto == {"outsider": True}
+
+
+def test_serve_para_el_motor_residual_antes_de_planificar(monkeypatch):
+    """Lo dejó un benchmark con «no detener»: su VRAM contaba y el modelo acababa en CPU."""
+    orden = []
+    monkeypatch.setattr(
+        native_runtime, "stop", lambda e, outsider=False: orden.append((e, outsider))
+    )
+
+    def plan(*_a, **_k):
+        orden.append("plan")
+        return optimizer.LaunchPlan(ctx=4096, ngl=999, ngl_mode="full")
+
+    monkeypatch.setattr(serve, "plan_launch", plan)
+    monkeypatch.setattr(serve.binary_manager, "llamacpp_fully_installed", lambda: True)
+    monkeypatch.setattr(serve.model_manager, "gguf_installed", lambda *_: True)
+
+    def start(*_a, **kw):
+        orden.append(("start", kw["outsider"]))
+        raise native_runtime.EngineBusyError("A benchmark is running.")
+
+    monkeypatch.setattr(native_runtime, "start", start)
+
+    async def prueba():
+        mgr = serve.ServeManager()
+        await mgr.load("llama-3.1-8b", quant="Q4_K_M")
+        await mgr._task
+        return mgr
+
+    mgr = asyncio.run(prueba())
+    para = [("llamacpp", True), ("stablediffusion", True)]
+    # y si al arrancar hay una medición, no toca su motor
+    assert orden == [*para, "plan", *para, "plan", ("start", True)]
+    assert mgr.phase == "error" and "benchmark" in mgr.message
+
+
+def test_serve_no_da_por_suyo_el_motor_de_otro(monkeypatch):
+    monkeypatch.setattr(native_runtime, "status", lambda _e: SimpleNamespace(state="running"))
+    mgr = serve.ServeManager()
+    mgr.model_id, mgr.engine, mgr.phase = "llama-3.1-8b", "llamacpp", "ready"
+    native_runtime.set_loaded("llamacpp", {"model": "llama-3.1-8b", "served": True})
+    try:
+        assert mgr.status_dict()["served"] is True
+        native_runtime.set_loaded("llamacpp", {"model": "qwen2.5-0.5b"})
+        assert mgr.status_dict()["served"] is False
+    finally:
+        native_runtime.set_loaded("llamacpp", None)
+
+
+def test_no_se_mide_con_otro_modelo_servido_en_la_misma_gpu(monkeypatch):
+    monkeypatch.setattr(native_runtime, "status", lambda _e: SimpleNamespace(state="running"))
+    r = BenchmarkRunner(BenchmarkRequest(engine="llamacpp", model="llama-3.2-1b"))
+
+    async def no_debe_correr():
+        raise AssertionError("ha empezado a medir")
+
+    r._run = no_debe_correr
+    native_runtime.set_loaded("stablediffusion", {"model": "sd-turbo", "served": True})
+    try:
+        asyncio.run(r.run())
+    finally:
+        native_runtime.set_loaded("stablediffusion", None)
+    assert r.outcome == "error" and "sd-turbo" in r.error
+
+
+def test_cerrar_espera_a_un_arranque_a_medias(monkeypatch):
+    import threading
+
+    dentro, sigue = threading.Event(), threading.Event()
+
+    def lento(_port):
+        dentro.set()
+        sigue.wait(10)
+        return False
+
+    monkeypatch.setattr(native_runtime, "_port_busy", lento)
+    args = ["-c", "import time; time.sleep(60)"]
+    h = threading.Thread(
+        target=lambda: native_runtime.start(
+            "motor-test", exe=Path(sys.executable), args=args, port=1
+        )
+    )
+    h.start()
+    assert dentro.wait(10)
+    cierre = threading.Thread(target=native_runtime.stop_all)
+    cierre.start()
+    time.sleep(0.2)
+    sigue.set()
+    h.join(20)
+    cierre.join(20)
+    try:
+        assert "motor-test" not in native_runtime._PROCS
+    finally:
+        native_runtime.stop("motor-test")
+
+
+def test_el_proyector_de_vision_cuenta_en_el_plan(monkeypatch):
+    sin = _plan(monkeypatch, 6.0, 8.0)
+    con = _plan(monkeypatch, 6.0, 8.0, extra_gb=1.0)
+    assert con.ctx < sin.ctx or con.ngl < sin.ngl
+
+
+def test_soluciones_correctas_que_sacaban_cero():
+    from core.bench.code_exec import _quality_code
+
+    codigo = "from __future__ import annotations\ndef f(n: int | None) -> int:\n    return n"
+    assert asyncio.run(_quality_code(codigo, ["assert f(1) == 1"])) == 100.0
+
+
+def test_la_clave_del_juez_no_llega_a_la_base_de_datos():
+    import json
+
+    from sqlalchemy import text
+
+    import db
+    from core.benchmark import SECRETOS
+
+    juez = {"mode": "api", "base_url": "https://api.openai.com", "model": "m", "api_key": "sk-x"}
+    req = BenchmarkRequest(engine="openai", model="m", api_key="sk-y", judge=juez)
+    assert "sk-" not in req.model_dump_json(exclude=SECRETOS)
+
+    db.init_db()
+    with db._engine.begin() as c:
+        for id_, opts in (("vieja", json.dumps({"judge": juez, "x": 1})), ("rota", "{no es json")):
+            c.execute(
+                text(
+                    "INSERT INTO benchmark_runs (id, ts, engine, hw_json, opts_json, notes, status, error) "
+                    "VALUES (:i, 0, 'openai', '{}', :o, '', 'done', '')"
+                ),
+                {"i": id_, "o": opts},
+            )
+    try:
+        db._migrate()
+        with db._engine.begin() as c:
+            filas = dict(c.execute(text("SELECT id, opts_json FROM benchmark_runs")).fetchall())
+        assert "sk-x" not in filas["vieja"] and json.loads(filas["vieja"])["x"] == 1
+        assert filas["rota"] == "{no es json"
+    finally:
+        with db._engine.begin() as c:
+            c.execute(text("DELETE FROM benchmark_runs WHERE id IN ('vieja', 'rota')"))
+
+
+def test_unload_no_mata_un_benchmark_a_medio_arrancar():
+    """Entre arrancar el motor y registrar el modelo, `get_loaded()` es None."""
+    exe, args = Path(sys.executable), ["-c", "import time; time.sleep(60)"]
+    mgr = serve.ServeManager()
+    mgr.engine, mgr.phase = "llamacpp", "error"
+    with native_runtime.in_use("llamacpp", "A benchmark is running."):
+        native_runtime.start("llamacpp", exe=exe, args=args)
+        try:
+            asyncio.run(mgr.unload())
+            assert native_runtime.status("llamacpp").state == "running"
+        finally:
+            native_runtime.stop("llamacpp")
+    assert mgr.phase == "idle"
+
+
+def test_cerrar_durante_la_descarga_de_la_imagen_no_deja_contenedor(monkeypatch):
+    falso, _ = _arranca_docker(monkeypatch, "da igual")
+    falso.existe = False
+
+    def descarga(_imagen):
+        docker_mgr.stop_all()  # la app se cierra mientras tanto
+
+    monkeypatch.setattr(falso, "images", SimpleNamespace(get=descarga), raising=False)
+    with pytest.raises(RuntimeError, match="shutting down"):
+        docker_mgr.start("vllm", "img")
+    assert not falso.existe

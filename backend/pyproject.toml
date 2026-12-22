@@ -49,6 +49,8 @@ py-modules = ["main"]
 pythonpath = ["."]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+# Un test colgado vuelca dónde está cada hilo; sin esto, CI se corta por tiempo y sin log.
+faulthandler_timeout = 60
 
 [tool.ruff]
 line-length = 100

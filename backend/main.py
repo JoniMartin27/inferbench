@@ -115,6 +115,22 @@ async def _block_disabled_modules(request: Request, call_next):
     return await call_next(request)
 
 
+def _foreign_origin(origin: str) -> bool:
+    """¿La petición sale de una web que no es la app?
+
+    `null` es lo que manda un iframe aislado, que cualquier web puede crear. La app instalada
+    carga por file:// y no manda `Origin` (medido con su Electron).
+    """
+    if origin == "null":
+        return True
+    if not origin.startswith(("http://", "https://")):
+        return False
+    try:
+        return (urlsplit(origin).hostname or "") not in _ALLOWED_HOSTS
+    except ValueError:  # malformado
+        return True
+
+
 @app.middleware("http")
 async def _block_dns_rebinding(request: Request, call_next):
     host = request.headers.get("host")
@@ -126,9 +142,7 @@ async def _block_dns_rebinding(request: Request, call_next):
     # CORS impide a una web LEER la respuesta, pero no enviar el POST: sin esto, cualquier
     # página abierta en el navegador podría parar un motor o lanzar una instalación.
     origin = request.headers.get("origin", "")
-    if origin.startswith(("http://", "https://")) and (
-        (urlsplit(origin).hostname or "") not in _ALLOWED_HOSTS
-    ):
+    if _foreign_origin(origin):
         return JSONResponse(status_code=403, content={"detail": "Origin not allowed."})
     return await call_next(request)
 

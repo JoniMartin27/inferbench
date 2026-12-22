@@ -301,7 +301,62 @@ async def test_una_instalacion_rota_se_rehace_entera(gh, maquina):
     gh.release("b1", _ASSETS_LLAMA)
     exe = await bm.install_llamacpp()
     assert exe.read_bytes() != b"viejo"
-    assert _restos() == ["llamacpp"]
+    # No la instaló la app: se aparta, no se borra.
+    [copia] = bm.BIN_ROOT.glob("llamacpp-previous-*")
+    assert (copia / exe.name).read_bytes() == b"viejo"
+    assert _restos() == sorted(["llamacpp", copia.name])
+
+
+@pytest.mark.parametrize("reanuda", [True, False])
+async def test_un_corte_a_media_descarga_se_reintenta(gh, maquina, monkeypatch, reanuda):
+    maquina("Windows")
+    monkeypatch.setattr(bm, "_FETCH_BACKOFF_S", 0)
+    gh.release("b1", _ASSETS_LLAMA)
+    monkeypatch.setattr(bm, "_CHUNK", 10)
+    original, rangos = GitHub.__call__, []
+
+    class _Corta(httpx.AsyncByteStream):
+        def __init__(self, datos):
+            self.datos = datos
+
+        async def __aiter__(self):
+            yield self.datos
+            raise httpx.ReadError("corte")
+
+    def con_corte(self, req):
+        resp = original(self, req)
+        if req.url.host == "api.github.com":
+            return resp
+        rango = req.headers.get("range")
+        rangos.append(rango)
+        if rango is None and len(rangos) == 1:
+            return httpx.Response(200, stream=_Corta(resp.content[:10]))
+        if rango and reanuda:
+            return httpx.Response(206, content=resp.content[10:])
+        return resp
+
+    monkeypatch.setattr(GitHub, "__call__", con_corte)
+    assert (await bm.install_llamacpp()).is_file()
+    assert rangos == [None, "bytes=10-"]
+
+
+async def test_un_servidor_caido_acaba_en_error(gh, maquina, monkeypatch):
+    maquina("Windows")
+    monkeypatch.setattr(bm, "_FETCH_BACKOFF_S", 0)
+    gh.release("b1", _ASSETS_LLAMA)
+    original, intentos = GitHub.__call__, []
+
+    def caido(self, req):
+        if req.url.host == "api.github.com":
+            return original(self, req)
+        intentos.append(1)
+        return httpx.Response(503)
+
+    monkeypatch.setattr(GitHub, "__call__", caido)
+    with pytest.raises(httpx.HTTPStatusError):
+        await bm.install_llamacpp()
+    assert len(intentos) == bm._FETCH_RETRIES + 1
+    assert _restos() == []
 
 
 async def test_si_la_reinstalacion_falla_se_conserva_lo_anterior(gh, maquina):

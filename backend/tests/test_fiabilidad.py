@@ -517,11 +517,15 @@ def test_un_bucle_infinito_no_deja_procesos_vivos(monkeypatch):
     import psutil
 
     cargador = "import subprocess, sys; subprocess.call([sys.executable, *sys.argv[1:]])"
-    monkeypatch.setattr(
-        code_exec, "_sandbox_cmd", lambda s: [sys.executable, "-c", cargador, "-I", s]
-    )
+    scripts = []
+
+    def orden(script):
+        scripts.append(script)
+        return [sys.executable, "-c", cargador, "-I", script]
+
+    monkeypatch.setattr(code_exec, "_sandbox_cmd", orden)
     t0 = time.monotonic()
     nota = asyncio.run(code_exec._quality_code("while True:\n    pass", ["assert True"], timeout=2))
     assert nota == 0.0 and time.monotonic() - t0 < 8
     for p in psutil.process_iter(["cmdline"]):
-        assert not any("candidate.py" in a for a in p.info["cmdline"] or []), "queda uno vivo"
+        assert scripts[0] not in (p.info["cmdline"] or []), "queda uno vivo"

@@ -86,9 +86,15 @@ class ServeManager:
         if not self.engine:
             return False
         try:
-            return native_runtime.status(self.engine).state == "running"
+            if native_runtime.status(self.engine).state != "running":
+                return False
         except Exception:  # noqa: BLE001
             return False
+        # El proceso vivo puede ser de otro: el nuestro se cayó y un benchmark dejó el suyo.
+        cargado = native_runtime.get_loaded(self.engine)
+        return cargado is None or bool(
+            cargado.get("served") and cargado.get("model") == self.model_id
+        )
 
     def _image_defaults(self) -> dict[str, Any] | None:
         model = get_model(self.model_id) if self.model_id and self.modality == "image" else None
@@ -154,8 +160,28 @@ class ServeManager:
         cargado = native_runtime.get_loaded(engine) if engine else None
         if not engine or (cargado is not None and not cargado.get("served")):
             return
-        await asyncio.to_thread(native_runtime.stop, engine)
-        native_runtime.set_loaded(engine, None)
+        # Sin registrar aún puede ser el de un benchmark a medio arrancar: ese no se para.
+        try:
+            await asyncio.to_thread(native_runtime.stop, engine, outsider=cargado is None)
+        except native_runtime.EngineBusyError:
+            return
+
+    async def _clear_gpu(self) -> None:
+        """Para el motor nativo que haya, sea de Serve o lo dejara puesto un benchmark.
+
+        Va antes de planificar: si no, la VRAM que ocupa cuenta como gastada y el modelo
+        acaba en CPU sin avisar. No toca el de una medición en marcha (lanza un 409).
+        """
+        for engine in ENGINE_PORTS:
+            try:
+                await asyncio.to_thread(native_runtime.stop, engine, outsider=True)
+            except native_runtime.EngineBusyError as e:
+                raise ServeError(str(e), status_code=409) from e
+
+    def cancel_load(self) -> None:
+        """Corta la carga en marcha, si la hay (al cerrar la app)."""
+        if self._task and not self._task.done():
+            self._task.cancel()
 
     async def _cancel_pending_task(self) -> None:
         """Cancela y espera la tarea de carga en background previa, si sigue viva.
@@ -259,12 +285,7 @@ class ServeManager:
             await self._cancel_pending_task()
 
             # Si había otro modelo servido, lo paramos antes de cargar el nuevo (slot único).
-            # stop() es bloqueante (puede esperar hasta ~7s a que el proceso termine) →
-            # se descarga a un hilo para no congelar el event loop mientras se sostiene el lock.
-            if self.engine and self._engine_running():
-                logger.info("serve: parando motor previo antes de cargar el nuevo")
-                await asyncio.to_thread(native_runtime.stop, self.engine)
-                native_runtime.set_loaded(self.engine, None)
+            await self._clear_gpu()
 
             # Plan provisional, con el motor anterior ya parado (si no, su VRAM contaría como
             # gastada). Se rehace justo antes de arrancar: la descarga puede tardar minutos.
@@ -346,8 +367,18 @@ class ServeManager:
             self.message = "Starting the engine…"
 
             assert self._hw is not None  # lo fija load()
+            # La descarga ha podido tardar minutos: puede haber empezado un benchmark, o
+            # haber terminado uno dejando su motor puesto.
+            await self._clear_gpu()
             plan = await asyncio.to_thread(
-                plan_launch, model, self._hw, quant=quant, kv_k=kv, kv_v=kv, ctx=context
+                plan_launch,
+                model,
+                self._hw,
+                quant=quant,
+                kv_k=kv,
+                kv_v=kv,
+                ctx=context,
+                extra_gb=mmproj_path.stat().st_size / 1024**3 if mmproj_path else 0.0,
             )
             ctx, ngl, ngl_mode, moe = plan.ctx, plan.ngl, plan.ngl_mode, plan.moe_offload
             self.context = ctx
@@ -385,10 +416,14 @@ class ServeManager:
                 args += ["--n-cpu-moe", str(moe)]
 
             logger.info(f"serve start [{engine}]: ctx={ctx} ngl={ngl} ({ngl_mode}) quant={quant}")
-            # La descarga ha podido tardar minutos: puede haber empezado un benchmark.
-            self._check_gpu_free()
             started = True
-            await asyncio.to_thread(native_runtime.start, engine, exe=binary, args=args, port=port)
+            try:
+                await asyncio.to_thread(
+                    native_runtime.start, engine, exe=binary, args=args, port=port, outsider=True
+                )
+            except native_runtime.EngineBusyError:
+                started = False  # el motor que haya es de quien está midiendo
+                raise
             native_runtime.set_loaded(
                 engine,
                 {
@@ -426,8 +461,7 @@ class ServeManager:
             self.message = "Load cancelled."
             try:
                 if started:
-                    await asyncio.to_thread(native_runtime.stop, engine)
-                    native_runtime.set_loaded(engine, None)
+                    await self._stop_own_engine(engine)
             except Exception:  # noqa: BLE001
                 pass
             raise
@@ -438,8 +472,7 @@ class ServeManager:
             self.message = f"Could not serve the model: {e}"
             try:
                 if started:
-                    await asyncio.to_thread(native_runtime.stop, engine)
-                    native_runtime.set_loaded(engine, None)
+                    await self._stop_own_engine(engine)
             except Exception:  # noqa: BLE001
                 pass
 
@@ -466,12 +499,8 @@ class ServeManager:
             # Si había otra carga en curso, cancelarla antes de sustituir self._task.
             await self._cancel_pending_task()
 
-            # Parar el motor previo (texto o imagen) — slot único de GPU. stop() bloquea
-            # (hasta ~7s) → a un hilo para no congelar el event loop con el lock tomado.
-            if self.engine and self._engine_running():
-                logger.info("serve: parando motor previo antes de cargar el de imagen")
-                await asyncio.to_thread(native_runtime.stop, self.engine)
-                native_runtime.set_loaded(self.engine, None)
+            # Parar el motor previo (texto o imagen): slot único de GPU.
+            await self._clear_gpu()
 
             self.model_id = model_id
             self.engine = engine
@@ -550,16 +579,21 @@ class ServeManager:
             from engines.base import StartRequest
             from engines.registry import get_engine
 
+            await self._clear_gpu()
             sd_engine = get_engine(engine)
             port = ENGINE_PORTS[engine]
             req = StartRequest(port=port, gpu=True, engine_opts=opts)
             args = sd_engine.native_args(req)
 
             logger.info(f"serve start [image/{engine}]: {model_id} opts={list(opts)}")
-            # La descarga ha podido tardar minutos: puede haber empezado un benchmark.
-            self._check_gpu_free()
             started = True
-            await asyncio.to_thread(native_runtime.start, engine, exe=binary, args=args, port=port)
+            try:
+                await asyncio.to_thread(
+                    native_runtime.start, engine, exe=binary, args=args, port=port, outsider=True
+                )
+            except native_runtime.EngineBusyError:
+                started = False  # el motor que haya es de quien está midiendo
+                raise
             native_runtime.set_loaded(
                 engine,
                 {"model": model.id, "modality": "image", "served": True},
@@ -579,8 +613,7 @@ class ServeManager:
             self.message = "Load cancelled."
             try:
                 if started:
-                    await asyncio.to_thread(native_runtime.stop, engine)
-                    native_runtime.set_loaded(engine, None)
+                    await self._stop_own_engine(engine)
             except Exception:  # noqa: BLE001
                 pass
             raise
@@ -591,8 +624,7 @@ class ServeManager:
             self.message = f"Could not serve the image model: {e}"
             try:
                 if started:
-                    await asyncio.to_thread(native_runtime.stop, engine)
-                    native_runtime.set_loaded(engine, None)
+                    await self._stop_own_engine(engine)
             except Exception:  # noqa: BLE001
                 pass
 

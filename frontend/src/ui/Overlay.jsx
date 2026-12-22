@@ -189,7 +189,8 @@ export function ToastProvider({ children }) {
             </RxToast.Root>
           );
         })}
-        <RxToast.Viewport className="fixed right-4 top-4 z-50 flex w-96 max-w-[calc(100vw-2rem)] flex-col gap-3" />
+        {/* Arriba en el centro: a la derecha taparía las acciones de la página, y abajo, el chat. */}
+        <RxToast.Viewport className="fixed left-1/2 top-4 z-50 flex w-96 max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-col gap-3" />
       </RxToast.Provider>
     </ToastContext.Provider>
   );

@@ -55,7 +55,8 @@ jobs:
       - name: Black (formato)
         run: uv run black --check .
       - name: Pytest
-        run: uv run pytest -q
+        timeout-minutes: 5  # menos que el del trabajo: así el log se conserva
+        run: uv run pytest -v --durations=10
 
   frontend:
     name: Frontend · build + audit

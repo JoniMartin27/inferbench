@@ -16,15 +16,16 @@ import { cx } from "./cx.js";
 export function Page({ title, lead, actions, back, tabs, children }) {
   const t = useT();
   const heading = useRef(null);
-  const { key } = useLocation();
+  const { key, pathname } = useLocation();
   useEffect(() => {
     document.title = `${title} · InferBench`;
   }, [title]);
   // Al cambiar de página, el lector de pantalla empieza por el título. Al abrir la app, no
-  // (la primera entrada del historial se llama «default»).
+  // (la primera entrada del historial se llama «default»). Solo si cambia la ruta: un filtro que
+  // se guarda en la dirección no puede quitarle el foco al buscador en cada letra.
   useEffect(() => {
     if (key !== "default") heading.current?.focus({ preventScroll: true });
-  }, [key]);
+  }, [pathname]);
   return (
     <div className="mx-auto flex w-full max-w-page flex-col gap-8 px-6 py-8 lg:px-10">
       <header className="flex flex-col gap-5">

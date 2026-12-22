@@ -29,6 +29,7 @@ import {
 import { useToast } from "../components/toast.jsx";
 import { useT } from "../i18n/index.jsx";
 import { useModules } from "../modules.jsx";
+import { buildGenerateBody } from "../lib/benchmarkConfig.js";
 
 const QUANTS = ["Q8_0", "Q6_K", "Q5_K_M", "Q4_K_M", "Q3_K_M", "Q2_K"];
 const POLL_MS = 2000;
@@ -88,7 +89,7 @@ export default function ServeView() {
         if (mountedRef.current) setModels(m);
       })
       .catch((e) => {
-        if (mountedRef.current) toast.error(humanizeError(e, t("serve.config.modelsError")));
+        if (mountedRef.current) toast.error(humanizeError(e, t, t("serve.config.modelsError")));
       });
     // Recoge el estado por si ya había un modelo servido al entrar en la vista.
     refreshStatus();
@@ -139,7 +140,7 @@ export default function ServeView() {
       if (!mountedRef.current) return;
       setRecommendations(rows);
     } catch (e) {
-      if (mountedRef.current) toast.error(humanizeError(e, t("serve.config.recommendError")));
+      if (mountedRef.current) toast.error(humanizeError(e, t, t("serve.config.recommendError")));
     } finally {
       if (mountedRef.current) setRecLoading(false);
     }
@@ -175,7 +176,7 @@ export default function ServeView() {
       toast.info(t("serve.status.loadStarted"));
       startPolling();
     } catch (e) {
-      if (mountedRef.current) toast.error(humanizeError(e, t("serve.status.loadError")));
+      if (mountedRef.current) toast.error(humanizeError(e, t, t("serve.status.loadError")));
     } finally {
       if (mountedRef.current) setLoading(false);
     }
@@ -190,7 +191,7 @@ export default function ServeView() {
       setStatus(s || { served: false, phase: "idle" });
       toast.success(t("serve.status.stopped"));
     } catch (e) {
-      if (mountedRef.current) toast.error(humanizeError(e, t("serve.status.stopError")));
+      if (mountedRef.current) toast.error(humanizeError(e, t, t("serve.status.stopError")));
     } finally {
       if (mountedRef.current) setStopping(false);
     }
@@ -335,7 +336,14 @@ export default function ServeView() {
 
         {/* === Interacción: chat (texto) o generación (imagen) según la modalidad servida === */}
         {servedIsImage ? (
-          <GenerateCard ready={isReady} t={t} toast={toast} />
+          // `key`: al servir otro modelo de imagen, el formulario parte de sus valores.
+          <GenerateCard
+            key={`${status.model_id}:${!!status.image_defaults}`}
+            ready={isReady}
+            defaults={status.image_defaults}
+            t={t}
+            toast={toast}
+          />
         ) : (
           <ChatCard ready={isReady} t={t} toast={toast} />
         )}
@@ -467,7 +475,7 @@ function ChatCard({ ready, t, toast }) {
         { id: `a-${Date.now()}-${m.length}`, role: "assistant", content: res.content || "", tps: res.tps },
       ]);
     } catch (e) {
-      if (mountedRef.current) toast.error(humanizeError(e, t("serve.chat.error")));
+      if (mountedRef.current) toast.error(humanizeError(e, t, t("serve.chat.error")));
     } finally {
       if (mountedRef.current) setSending(false);
     }
@@ -546,11 +554,14 @@ function ChatCard({ ready, t, toast }) {
   );
 }
 
-function GenerateCard({ ready, t, toast }) {
+// `defaults`: pasos, CFG y tamaño con los que se entrenó o destiló el modelo (sd-turbo pide 1
+// paso y CFG 1). null = el modelo no los declara; se deja vacío y decide el backend.
+function GenerateCard({ ready, defaults, t, toast }) {
   const [prompt, setPrompt] = useState("");
   const [negative, setNegative] = useState("");
-  const [steps, setSteps] = useState(20);
-  const [size, setSize] = useState(512);
+  const [steps, setSteps] = useState(defaults?.steps ?? "");
+  const [cfg, setCfg] = useState(defaults?.cfg_scale ?? "");
+  const [size, setSize] = useState({ width: defaults?.width, height: defaults?.height });
   const [seed, setSeed] = useState("-1");
   const [generating, setGenerating] = useState(false);
   const [result, setResult] = useState(null); // { image_b64, seed, elapsed_s, width, height }
@@ -571,25 +582,18 @@ function GenerateCard({ ready, t, toast }) {
   };
 
   const generate = async () => {
-    const text = prompt.trim();
-    if (!text || generating) return;
+    if (!prompt.trim() || generating) return;
     setGenerating(true);
     try {
-      const parsedSeed = Number.parseInt(seed, 10);
-      const res = await api.serveGenerate({
-        prompt: text,
-        negative_prompt: negative.trim(),
-        steps: Number(steps),
-        width: size,
-        height: size,
-        seed: Number.isFinite(parsedSeed) ? parsedSeed : -1,
-      });
+      const res = await api.serveGenerate(
+        buildGenerateBody({ prompt, negative, seed, steps, cfg, ...size })
+      );
       if (!mountedRef.current) return;
       setResult(res);
       // El backend resuelve la semilla efectiva cuando se pidió -1; la reflejamos en el input.
       if (res?.seed != null) setSeed(String(res.seed));
     } catch (e) {
-      if (mountedRef.current) toast.error(humanizeError(e, t("serve.generate.error")));
+      if (mountedRef.current) toast.error(humanizeError(e, t, t("serve.generate.error")));
     } finally {
       if (mountedRef.current) setGenerating(false);
     }
@@ -653,15 +657,28 @@ function GenerateCard({ ready, t, toast }) {
           </Field>
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label={`${t("serve.generate.steps")} · ${steps}`}>
-              <input
-                type="range"
+            <Field label={t("serve.generate.steps")}>
+              <Input
+                type="number"
                 min={1}
-                max={50}
+                max={150}
                 value={steps}
-                onChange={(e) => setSteps(Number(e.target.value))}
+                placeholder={t("serve.generate.auto")}
+                onChange={(e) => setSteps(e.target.value)}
                 disabled={generating}
-                className="w-full accent-indigo-500"
+              />
+            </Field>
+
+            <Field label={t("serve.generate.cfg")}>
+              <Input
+                type="number"
+                min={0}
+                max={30}
+                step={0.5}
+                value={cfg}
+                placeholder={t("serve.generate.auto")}
+                onChange={(e) => setCfg(e.target.value)}
+                disabled={generating}
               />
             </Field>
 
@@ -671,11 +688,11 @@ function GenerateCard({ ready, t, toast }) {
                   <button
                     key={s}
                     type="button"
-                    onClick={() => setSize(s)}
+                    onClick={() => setSize({ width: s, height: s })}
                     disabled={generating}
-                    aria-pressed={size === s}
+                    aria-pressed={size.width === s && size.height === s}
                     className={`flex-1 rounded px-2 py-1.5 transition disabled:opacity-50 ${
-                      size === s
+                      size.width === s && size.height === s
                         ? "bg-indigo-500 text-white"
                         : "text-slate-400 hover:text-slate-200"
                     }`}

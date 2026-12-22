@@ -13,6 +13,7 @@ import {
 import { api, humanizeError } from "../api";
 import { useT } from "../i18n/index.jsx";
 import { useModules } from "../modules.jsx";
+import { safeParse, statusLabel, statusTone } from "../lib/runs.js";
 import { useToast } from "../components/toast.jsx";
 import {
   PageHeader,
@@ -32,35 +33,41 @@ export default function Dashboard({ onNavigate }) {
   const { isEnabled, ready } = useModules();
   const toast = useToast();
   const [hw, setHw] = useState(null);
-  const [engines, setEngines] = useState([]);
-  const [history, setHistory] = useState([]);
-  const [recs, setRecs] = useState([]);
+  // null = no se ha podido cargar, que no es lo mismo que «no hay ninguno».
+  const [engineList, setEngines] = useState(null);
+  const [runs, setHistory] = useState(null);
+  const [recList, setRecs] = useState(null);
+  const engines = engineList || [];
+  const history = runs || [];
+  const recs = recList || [];
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     // Hasta saber qué módulos hay encendidos no se pide nada: evita un 503 del historial.
     if (!ready) return undefined;
     let cancelled = false;
-    Promise.all([
-      api.hardware().catch(() => null),
-      api.listEngines().catch(() => []),
-      (isEnabled("history") ? api.listHistory() : Promise.resolve([])).catch(() => []),
-      api.getRecommendations(15).catch(() => []),
-    ])
-      .then(([h, e, hist, recRows]) => {
-        if (cancelled) return;
-        setHw(h);
-        setEngines(e);
-        setHistory(hist);
-        setRecs(recRows);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        toast.error(humanizeError(err, t("dashboard.toast.loadError")));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+    Promise.allSettled([
+      api.hardware(),
+      api.listEngines(),
+      isEnabled("history") ? api.listHistory() : Promise.resolve([]),
+      api.getRecommendations(15),
+    ]).then((settled) => {
+      if (cancelled) return;
+      const [h, e, hist, recRows] = settled.map((s) =>
+        s.status === "fulfilled" ? s.value : null
+      );
+      setHw(h);
+      setEngines(e);
+      setHistory(hist);
+      setRecs(recRows);
+      setLoading(false);
+      const failed = settled.find((s) => s.status === "rejected");
+      if (failed) {
+        toast.error(
+          `${t("dashboard.toast.loadError")}. ${humanizeError(failed.reason, t)}`
+        );
+      }
+    });
     return () => {
       cancelled = true;
     };
@@ -99,7 +106,11 @@ export default function Dashboard({ onNavigate }) {
                 icon={Cpu}
                 label={t("dashboard.stats.gpu.label")}
                 value={hw?.gpus?.[0]?.name?.replace("NVIDIA GeForce ", "") || "—"}
-                hint={hw?.gpus?.[0] ? t("dashboard.stats.gpu.hint", { vram: hw.gpus[0].vram_gb }) : t("dashboard.stats.gpu.cpuOnly")}
+                hint={
+                  hw?.gpus?.[0]
+                    ? t("dashboard.stats.gpu.hint", { vram: hw.gpus[0].vram_gb })
+                    : hw && t("dashboard.stats.gpu.cpuOnly")
+                }
                 tone="accent"
               />
             )}
@@ -111,8 +122,8 @@ export default function Dashboard({ onNavigate }) {
               <Stat
                 icon={HardDrive}
                 label={t("dashboard.stats.ram.label")}
-                value={`${hw?.ram_gb || 0} GB`}
-                hint={t("dashboard.stats.ram.hint", { free: hw?.ram_available_gb || 0 })}
+                value={hw ? `${hw.ram_gb} GB` : "—"}
+                hint={hw && t("dashboard.stats.ram.hint", { free: hw.ram_available_gb })}
               />
             )}
           </Card>
@@ -123,8 +134,13 @@ export default function Dashboard({ onNavigate }) {
               <Stat
                 icon={Server}
                 label={t("dashboard.stats.engines.label")}
-                value={`${operational}/${engines.length}`}
-                hint={runningCount > 0 ? t("dashboard.stats.engines.running", { count: runningCount }) : t("dashboard.stats.engines.noneActive")}
+                value={engineList ? `${operational}/${engines.length}` : "—"}
+                hint={
+                  engineList &&
+                  (runningCount > 0
+                    ? t("dashboard.stats.engines.running", { count: runningCount })
+                    : t("dashboard.stats.engines.noneActive"))
+                }
                 tone={runningCount > 0 ? "success" : "default"}
               />
             )}
@@ -136,11 +152,11 @@ export default function Dashboard({ onNavigate }) {
               <Stat
                 icon={TrendingUp}
                 label={t("dashboard.stats.runs.label")}
-                value={history.length}
+                value={runs ? runs.length : "—"}
                 hint={
                   history[0]
                     ? t("dashboard.stats.runs.lastAgo", { ago: relativeTime(history[0].ts) })
-                    : t("dashboard.stats.runs.noneYet")
+                    : runs && t("dashboard.stats.runs.noneYet")
                 }
                 tone="purple"
               />
@@ -158,7 +174,8 @@ export default function Dashboard({ onNavigate }) {
               {[0, 1, 2].map((i) => <Skeleton key={i} className="h-16 w-full" />)}
             </div>
           )}
-          {!loading && fullGpu.length === 0 && (
+          {!loading && !recList && <p className="text-sm text-slate-500">—</p>}
+          {!loading && recList && fullGpu.length === 0 && (
             <Empty
               icon={Zap}
               title={t("dashboard.fullGpu.empty.title")}
@@ -234,7 +251,8 @@ export default function Dashboard({ onNavigate }) {
           {/* Última actividad */}
           <Card title={t("dashboard.activity.title")} icon={TrendingUp}>
             {loading && <Skeleton className="h-32 w-full" />}
-            {!loading && history.length === 0 && (
+            {!loading && !runs && <p className="text-sm text-slate-500">—</p>}
+            {!loading && runs && history.length === 0 && (
               <Empty
                 icon={PlayCircle}
                 title={t("dashboard.activity.empty.title")}
@@ -249,17 +267,14 @@ export default function Dashboard({ onNavigate }) {
             {!loading && history.length > 0 && (
               <ul className="space-y-2">
                 {history.slice(0, 5).map((r) => {
-                  let opts = {};
-                  try {
-                    opts = JSON.parse(r.opts_json);
-                  } catch {}
+                  const opts = safeParse(r.opts_json);
                   return (
                     <li
                       key={r.id}
                       className="flex items-center gap-3 rounded-lg border border-slate-800 bg-slate-900/30 p-2.5 text-sm"
                     >
-                      <Badge tone={r.status === "done" ? "emerald" : "amber"}>
-                        {t(`history.list.status.${r.status}`)}
+                      <Badge tone={statusTone(r.status)} title={r.error || undefined}>
+                        {statusLabel(r.status, t)}
                       </Badge>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 truncate">

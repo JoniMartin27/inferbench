@@ -14,7 +14,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "test:unit": "node --test src/lib/exportResults.test.js src/lib/modules.test.js",
+    "test:unit": "node --test src/lib/exportResults.test.js src/lib/modules.test.js src/lib/benchmark.test.js src/lib/installEngine.test.js electron/lib/backend.test.js",
     "electron": "electron .",
     "electron:dev": "concurrently -k \"vite\" \"wait-on http://localhost:5173 && electron .\"",
     "electron:build": "vite build && electron-builder"
@@ -49,6 +49,7 @@
     "files": [
       "dist/**/*",
       "electron/**/*",
+      "!electron/**/*.test.js",
       "!electron/sidecar/**/*"
     ],
     "extraResources": [

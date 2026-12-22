@@ -1,9 +1,27 @@
 import { useEffect, useRef, useState } from "react";
 import { Play, Square, Image as ImageIcon } from "lucide-react";
-import { api, humanizeError } from "../api";
-import { PageHeader, Card, Field, Select, Input, Button, Badge, Stat } from "../components/ui.jsx";
+import { api, humanizeError, translateDetail } from "../api";
+import { PageHeader, Card, Field, Select, Input, Button, Badge, Spinner, Stat } from "../components/ui.jsx";
 import { useToast } from "../components/toast.jsx";
 import { useT } from "../i18n/index.jsx";
+import { useModules } from "../modules.jsx";
+import {
+  COMPRESSION_KV,
+  CTX_MAX,
+  CTX_MIN,
+  buildRunBody,
+  buildSweepBase,
+  formFromBody,
+  isContextValid,
+} from "../lib/benchmarkConfig.js";
+
+// Ejemplos del identificador de modelo de cada proveedor; solo se usan como placeholder.
+const API_MODEL_EXAMPLE = {
+  openai: "gpt-4o-mini",
+  anthropic: "claude-haiku-4-5",
+  openrouter: "meta-llama/llama-3.1-8b-instruct",
+  nvidia: "meta/llama-3.1-8b-instruct",
+};
 
 // `tier` = dificultad declarada en data/prompts.json. La batería cubre los tres tramos a
 // propósito: si todos los prompts son fáciles, los modelos buenos empatan en 100 y la nota
@@ -63,41 +81,41 @@ const isQuantDisabled = (s) => s === "disk" || s === "fail" || s === "nofile";
 // Presets de compresión. Los campos de texto guardan CLAVES i18n; el llamador hace t(...).
 const COMPRESSION_PRESETS = [
   {
-    id: "quality", labelKey: "benchmark.compression.quality.label", kvK: "f16", kvV: "f16", nkvo: false, swaFull: false, factor: 1.0,
+    id: "quality", labelKey: "benchmark.compression.quality.label", factor: 1.0,
     descKey: "benchmark.compression.quality.desc",
     whatKey: "benchmark.compression.quality.what",
     affectsKey: "benchmark.compression.quality.affects",
     allowsKey: "benchmark.compression.quality.allows",
   },
   {
-    id: "balanced", labelKey: "benchmark.compression.balanced.label", kvK: "q8_0", kvV: "q8_0", nkvo: false, swaFull: false, factor: 0.5,
+    id: "balanced", labelKey: "benchmark.compression.balanced.label", factor: 0.5,
     descKey: "benchmark.compression.balanced.desc",
     whatKey: "benchmark.compression.balanced.what",
     affectsKey: "benchmark.compression.balanced.affects",
     allowsKey: "benchmark.compression.balanced.allows",
   },
   {
-    id: "compressed", labelKey: "benchmark.compression.compressed.label", kvK: "q8_0", kvV: "iq4_nl", nkvo: false, swaFull: false, factor: 0.38,
+    id: "compressed", labelKey: "benchmark.compression.compressed.label", factor: 0.38,
     descKey: "benchmark.compression.compressed.desc",
     whatKey: "benchmark.compression.compressed.what",
     affectsKey: "benchmark.compression.compressed.affects",
     allowsKey: "benchmark.compression.compressed.allows",
   },
   {
-    id: "aggressive", labelKey: "benchmark.compression.aggressive.label", kvK: "q4_0", kvV: "q4_0", nkvo: false, swaFull: false, factor: 0.25,
+    id: "aggressive", labelKey: "benchmark.compression.aggressive.label", factor: 0.25,
     descKey: "benchmark.compression.aggressive.desc",
     whatKey: "benchmark.compression.aggressive.what",
     affectsKey: "benchmark.compression.aggressive.affects",
     allowsKey: "benchmark.compression.aggressive.allows",
   },
   {
-    id: "extreme", labelKey: "benchmark.compression.extreme.label", kvK: "q4_0", kvV: "q4_0", nkvo: true, swaFull: false, factor: 0.25,
+    id: "extreme", labelKey: "benchmark.compression.extreme.label", factor: 0.25,
     descKey: "benchmark.compression.extreme.desc",
     whatKey: "benchmark.compression.extreme.what",
     affectsKey: "benchmark.compression.extreme.affects",
     allowsKey: "benchmark.compression.extreme.allows",
   },
-];
+].map((p) => ({ ...p, ...COMPRESSION_KV[p.id] }));
 
 export default function BenchmarkView({ dockerDown, navPayload, benchmark }) {
   const [engines, setEngines] = useState([]);
@@ -116,9 +134,16 @@ export default function BenchmarkView({ dockerDown, navPayload, benchmark }) {
 
   // Estado del benchmark vive en App (vía useBenchmarkRun) para sobrevivir
   // al desmontaje de esta vista al cambiar de pestaña.
-  const { running, events, results, progress, start: startBench, stop: stopBench, subscribe, log: bLog, clear: bClear } = benchmark;
+  // `busy` = hay un run o un barrido lanzándose o en marcha: el formulario enseña SU
+  // configuración y queda bloqueado.
+  const { running, starting, sweep, busy, events, results, progress, failures } = benchmark;
   const toast = useToast();
   const t = useT();
+  const { isEnabled } = useModules();
+  // Los ajustes automáticos de más abajo (cuantización viable, configuración óptima) llegan
+  // tarde y por red: no deben pisar la configuración de lo que ya está en marcha.
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
 
   // Aplicar config de navegación (desde Dashboard u otras vistas)
   useEffect(() => {
@@ -153,12 +178,12 @@ export default function BenchmarkView({ dockerDown, navPayload, benchmark }) {
   // bartowski no publica en HF y produce 401). Sólo actualiza quant y compresión —
   // el contexto (customCtx) sigue siendo override manual del usuario.
   useEffect(() => {
-    if (!model || localModel) return;
+    if (!model || localModel || busyRef.current) return;
     let cancelled = false;
     api
       .optimize(engine, model)
       .then((res) => {
-        if (cancelled || !res?.config?.feasible) return;
+        if (cancelled || busyRef.current || !res?.config?.feasible) return;
         const cfg = res.config;
         if (cfg.quant) setQuant(cfg.quant);
         const comp =
@@ -175,6 +200,8 @@ export default function BenchmarkView({ dockerDown, navPayload, benchmark }) {
   const [prompts, setPrompts] = useState(ALL_PROMPTS.filter((p) => p.on).map((p) => p.id));
   const [keepAlive, setKeepAlive] = useState(false);
   const [apiKey, setApiKey] = useState("");
+  const [savedKeys, setSavedKeys] = useState({}); // proveedor → ¿hay clave en el llavero?
+  const [apiModels, setApiModels] = useState({}); // proveedor → modelo escrito a mano
   const [judgeMode, setJudgeMode] = useState("heuristic"); // heuristic | self | api
   const [judgeApi, setJudgeApi] = useState({ engine: "openai", model: "gpt-4o-mini", base_url: "", api_key: "" });
   // Speculative decoding (DFLASH) — solo vLLM/SGLang
@@ -182,15 +209,61 @@ export default function BenchmarkView({ dockerDown, navPayload, benchmark }) {
   const [dflashDraft, setDflashDraft] = useState("");
   const [dflashTokens, setDflashTokens] = useState(16);
 
+  const keysOn = isEnabled("cloud_keys");
   useEffect(() => {
-    api.listEngines().then(setEngines).catch(() => {});
-    api.listModels().then((m) => {
-      setModels(m);
-      // Funcional para leer el valor actual de model, no el del closure (que es "" al
-      // montar). Sin esto, si navPayload ya seteó el modelo, lo pisamos con m[0].
-      if (m[0]) setModel((prev) => prev || m[0].id);
-    });
+    if (keysOn) api.listKeys().then(setSavedKeys).catch(() => {});
+    else setSavedKeys({});
+  }, [keysOn]);
+
+  useEffect(() => {
+    const failed = (e) => toast.error(humanizeError(e, t, t("benchmark.toast.loadFailed")));
+    api.listEngines().then(setEngines).catch(failed);
+    api
+      .listModels()
+      .then((m) => {
+        setModels(m);
+        // Funcional para leer el valor actual de model, no el del closure (que es "" al
+        // montar). Sin esto, si navPayload ya seteó el modelo, lo pisamos con m[0].
+        if (m[0]) setModel((prev) => prev || m[0].id);
+      })
+      .catch(failed);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Con algo en marcha, el formulario enseña su configuración: al volver a la vista o al
+  // recargar se montaba con los valores por defecto. Lo lanzado desde aquí ya está puesto.
+  const appliedRef = useRef(null);
+  useEffect(() => {
+    const cfg = benchmark.config;
+    if (!busy || !cfg || !engines.length || appliedRef.current === cfg) return;
+    appliedRef.current = cfg;
+    const isApi = engines.find((e) => e.meta.id === cfg.engine)?.meta.type === "api";
+    const f = formFromBody(cfg, { isApi });
+    setEngine(f.engine);
+    if (isApi) setApiModels((m) => ({ ...m, [f.engine]: f.apiModel }));
+    if (f.model) setModel(f.model);
+    if (f.localModel !== undefined) setLocalModel(f.localModel);
+    if (f.quant) setQuant(f.quant);
+    if (f.prompts) setPrompts(f.prompts);
+    if (f.compression) setCompression(f.compression);
+    if (f.customCtx != null) setCustomCtx(f.customCtx);
+    if (f.keepAlive != null) setKeepAlive(f.keepAlive);
+    if (f.judgeMode) setJudgeMode(f.judgeMode);
+    if (f.dflash != null) setDflash(f.dflash);
+    if (f.dflashDraft) setDflashDraft(f.dflashDraft);
+    if (f.dflashTokens) setDflashTokens(f.dflashTokens);
+    setSweepQuants(cfg.sweepQuants || []);
+    if (f.localModel) {
+      // El cuerpo solo trae la ruta; arquitectura, tamaño y visión están en el escaneo.
+      api
+        .listLocalModels()
+        .then((list) => {
+          const full = list.find((m) => m.path === f.localModel.path);
+          if (full) setLocalModel((cur) => (cur?.path === full.path ? full : cur));
+        })
+        .catch(() => {});
+    }
+  }, [busy, benchmark.config, engines]);
 
   // Cargar status real de cada cuantización cuando cambia modelo o motor
   useEffect(() => {
@@ -209,6 +282,7 @@ export default function BenchmarkView({ dockerDown, navPayload, benchmark }) {
         const map = {};
         for (const row of rows) map[row.quant] = row.status;
         setFeasibleQuants(map);
+        if (busyRef.current) return;
         // Si la quant actual es inviable, auto-cambiar a la mejor disponible
         setQuant((prev) => {
           if (isQuantDisabled(map[prev])) {
@@ -257,7 +331,8 @@ export default function BenchmarkView({ dockerDown, navPayload, benchmark }) {
   const engineQuants = selectedEngine?.meta?.quants ?? [];
   // DFLASH (speculative decoding) solo aplica a vLLM/SGLang
   const supportsSpec = engine === "vllm" || engine === "sglang";
-  const apiNeedsKey = engineIsApi && !apiKey;
+  const apiModel = apiModels[engine] || "";
+  const apiReady = !!apiModel.trim() && (!!apiKey || !!savedKeys[engine]);
   // Determinar si el motor está listo para arrancar
   const engineNativeReady = selectedEngine?.runtimes?.some(
     (r) => r.runtime === "native" && r.ready
@@ -266,7 +341,7 @@ export default function BenchmarkView({ dockerDown, navPayload, benchmark }) {
     (r) => r.runtime === "docker" && r.ready
   );
   const canRun = engineIsApi
-    ? !apiNeedsKey
+    ? apiReady
     : engine === "llamacpp"
     ? !!localModel || modelHasGguf
     : engine === "ollama"
@@ -275,130 +350,66 @@ export default function BenchmarkView({ dockerDown, navPayload, benchmark }) {
     ? engineDockerReady && !!selectedModel?.hf_repo
     : selectedEngine?.status?.state === "running";
 
-  const start = async () => {
+  const ctxValid = isContextValid(customCtx);
+  const ctxShown = !engineIsApi && !supportsSpec;
+  const launchable = canRun && prompts.length > 0 && (!ctxShown || ctxValid);
+  const showQuant = results.some((r) => r.quant);
+
+  const form = {
+    engine,
+    isApi: engineIsApi,
+    model,
+    apiModel,
+    localModel,
+    quant,
+    prompts,
+    keepAlive,
+    apiKey,
+    compression,
+    customCtx: ctxShown ? customCtx : "",
+    dflash: supportsSpec && dflash,
+    dflashDraft,
+    dflashTokens,
+    judgeMode,
+    judgeApi,
+  };
+
+  const launch = async (fn, body, errorKey) => {
+    appliedRef.current = body; // el formulario ya enseña esta configuración
     try {
-      const preset = COMPRESSION_PRESETS.find((p) => p.id === compression);
-      const engineOpts = {
-        kvCacheK: preset?.kvK || "q8_0",
-        kvCacheV: preset?.kvV || "q8_0",
-        nkvo: !!preset?.nkvo,
-        swaFull: !!preset?.swaFull,
-      };
-      if (customCtx) engineOpts.contextLen = Number(customCtx);
-      if (dflash && dflashDraft.trim()) {
-        engineOpts.specMethod = "dflash";
-        engineOpts.specDraftModel = dflashDraft.trim();
-        engineOpts.specNumTokens = Number(dflashTokens) || 16;
-      }
-      await startBench({
-        engine,
-        model: localModel ? (localModel.architecture || "local") + "-local" : model,
-        quant,
-        prompts,
-        auto: !engineIsApi,
-        keep_alive: keepAlive,
-        api_key: apiKey || null,
-        local_path: localModel ? localModel.path : null,
-        engine_opts: engineOpts,
-        judge:
-          judgeMode === "api"
-            ? {
-                mode: "api",
-                engine: judgeApi.engine,
-                model: judgeApi.model,
-                base_url: judgeApi.base_url || null,
-                api_key: judgeApi.api_key || null,
-              }
-            : { mode: judgeMode },
-        notes: localModel
-          ? t("benchmark.notes.local", { filename: localModel.filename, compression })
-          : t("benchmark.notes.compression", { compression }),
-      });
+      await fn(body);
     } catch (e) {
-      // El hook ya logueó el evento, sólo dejamos un fallback por si la API falla antes
-      console.error("startBench failed:", e);
-      toast.error(humanizeError(e, t("benchmark.toast.launchFailed")));
+      toast.error(humanizeError(e, t, t(errorKey)));
     }
   };
 
-  const stop = async () => {
-    try {
-      await stopBench();
-    } catch (e) {
-      console.warn("stopBench:", e);
-    }
+  const start = () => {
+    const notes = engineIsApi
+      ? ""
+      : localModel
+      ? t("benchmark.notes.local", { filename: localModel.filename, compression })
+      : t("benchmark.notes.compression", { compression });
+    launch(benchmark.start, buildRunBody(form, notes), "benchmark.toast.launchFailed");
   };
 
-  // Cancela el polling del sweep si el usuario navega fuera (desmonta la vista): sin esto,
-  // el while(true) seguiría vivo en segundo plano abriendo EventSources nuevos.
-  const sweepCancelRef = useRef(false);
-  // ID del sweep en curso (no-null = hay barrido activo → se muestra el botón Cancelar).
-  const [activeSweep, setActiveSweep] = useState(null);
-  useEffect(() => () => {
-    sweepCancelRef.current = true;
-  }, []);
-
-  const startSweep = async () => {
-    if (!sweepQuants.length) return;
-    bClear();
-    bLog("info", t("benchmark.sweep.starting", { quants: sweepQuants.join(", ") }));
-    try {
-      const base = {
-        engine,
-        model,
-        prompts,
-        auto: !engineIsApi,
-        keep_alive: false,
-        api_key: apiKey || null,
-        notes: t("benchmark.notes.sweep", { quants: sweepQuants.join("+") }),
-      };
-      const { sweep_id } = await api.startSweep(base, sweepQuants);
-      bLog("info", t("benchmark.sweep.started", { id: sweep_id }));
-      sweepCancelRef.current = false; // re-armar para esta corrida
-      setActiveSweep(sweep_id);
-      pollSweep(sweep_id);
-    } catch (e) {
-      bLog("error", e.message);
-      toast.error(humanizeError(e, t("benchmark.toast.sweepFailed")));
-    }
+  const startSweep = () => {
+    const notes = t("benchmark.notes.sweep", { quants: sweepQuants.join("+") });
+    launch(
+      benchmark.startSweep,
+      { ...buildSweepBase(form, notes), sweepQuants },
+      "benchmark.toast.sweepFailed"
+    );
   };
 
-  // Aborta el sweep en el BACKEND (no solo el polling de cliente): la sub-corrida en curso
-  // se cancela y el resto de quants planificados no se ejecutan.
-  const cancelSweep = async () => {
-    if (!activeSweep) return;
-    try {
-      await api.stopSweep(activeSweep);
-      bLog("warn", t("benchmark.sweep.cancelled"));
-    } catch (e) {
-      toast.error(humanizeError(e, t("benchmark.toast.sweepCancelFailed")));
-    }
-  };
+  const stop = () =>
+    benchmark
+      .stop()
+      .catch((e) => toast.error(humanizeError(e, t, t("benchmark.toast.stopFailed"))));
 
-  const pollSweep = async (sweepId) => {
-    let lastRunId = null;
-    while (true) {
-      if (sweepCancelRef.current) return; // vista desmontada: detener el polling
-      try {
-        const status = await api.sweepStatus(sweepId);
-        if (status.current && status.current !== lastRunId) {
-          lastRunId = status.current;
-          bLog("info", `→ run ${lastRunId}`);
-          subscribe(lastRunId); // re-suscribe a la nueva sub-corrida; setea running
-        }
-        if (status.completed || status.cancelled) {
-          bLog("success", t("benchmark.sweep.finished", { count: status.runs.length }));
-          setActiveSweep(null);
-          return;
-        }
-      } catch (e) {
-        bLog("warn", `poll: ${e.message}`);
-        setActiveSweep(null);
-        return;
-      }
-      await new Promise((r) => setTimeout(r, 1500));
-    }
-  };
+  const cancelSweep = () =>
+    benchmark
+      .stopSweep()
+      .catch((e) => toast.error(humanizeError(e, t, t("benchmark.toast.sweepCancelFailed"))));
 
   const toggleSweepQuant = (q) =>
     setSweepQuants((s) => (s.includes(q) ? s.filter((x) => x !== q) : [...s, q]));
@@ -411,7 +422,7 @@ export default function BenchmarkView({ dockerDown, navPayload, benchmark }) {
   useEffect(() => {
     // Mantén los prompts de visión solo si el modelo es de visión o el motor es una API
     // multimodal; si no, deselecciónalos.
-    if (!isVisionModel && !engineIsApi) {
+    if (!isVisionModel && !engineIsApi && !busyRef.current) {
       setPrompts((p) => p.filter((id) => !VISION_PROMPT_IDS.includes(id)));
     }
   }, [isVisionModel, engineIsApi]);
@@ -419,7 +430,7 @@ export default function BenchmarkView({ dockerDown, navPayload, benchmark }) {
   // Al cambiar de motor, si el quant actual no es válido para él, salta al primero válido
   // y limpia del sweep los quants que ese motor no admite.
   useEffect(() => {
-    if (!engineQuants.length) return;
+    if (!engineQuants.length || busyRef.current) return;
     if (!engineQuants.includes(quant)) setQuant(engineQuants[0]);
     setSweepQuants((s) => s.filter((q) => engineQuants.includes(q)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -438,7 +449,7 @@ export default function BenchmarkView({ dockerDown, navPayload, benchmark }) {
               <Select
                 value={engine}
                 onChange={(e) => setEngine(e.target.value)}
-                disabled={!!running}
+                disabled={busy}
               >
                 {engines.map((e) => {
                   const isApi = e.meta.type === "api";
@@ -451,15 +462,27 @@ export default function BenchmarkView({ dockerDown, navPayload, benchmark }) {
                 })}
               </Select>
             </Field>
-            {engineRecs.length > 0 && !localModel && (
+            {engineRecs.length > 0 && !localModel && !engineIsApi && (
               <EngineMatrix
                 recs={engineRecs}
                 loading={loadingRecs}
                 selectedEngine={engine}
-                onSelect={(id) => !running && setEngine(id)}
+                onSelect={(id) => !busy && setEngine(id)}
               />
             )}
-            {localModel ? (
+            {engineIsApi ? (
+              <Field label={t("benchmark.fields.model")} hint={t("benchmark.apiModel.hint")}>
+                <Input
+                  value={apiModel}
+                  onChange={(e) => setApiModels((m) => ({ ...m, [engine]: e.target.value }))}
+                  disabled={busy}
+                  spellCheck={false}
+                  placeholder={t("benchmark.apiModel.placeholder", {
+                    example: API_MODEL_EXAMPLE[engine] || "…",
+                  })}
+                />
+              </Field>
+            ) : localModel ? (
               <Field label={t("benchmark.fields.localGguf")}>
                 <div className="rounded border border-emerald-700/40 bg-emerald-950/20 p-3">
                   <div className="flex items-start justify-between gap-2">
@@ -473,7 +496,9 @@ export default function BenchmarkView({ dockerDown, navPayload, benchmark }) {
                       <div className="mt-1 flex flex-wrap gap-1 text-[11px]">
                         {localModel.architecture && <Badge tone="indigo">{localModel.architecture}</Badge>}
                         {localModel.quant && <Badge>{localModel.quant}</Badge>}
-                        <Badge tone="slate">{localModel.size_gb} GB</Badge>
+                        {localModel.size_gb != null && (
+                          <Badge tone="slate">{localModel.size_gb} GB</Badge>
+                        )}
                         {localModel.params_b && <Badge tone="slate">{localModel.params_b}B</Badge>}
                         {localModel.is_moe && <Badge tone="purple">MoE</Badge>}
                       </div>
@@ -481,7 +506,7 @@ export default function BenchmarkView({ dockerDown, navPayload, benchmark }) {
                     <button
                       onClick={() => setLocalModel(null)}
                       className="text-xs text-slate-500 hover:text-rose-300"
-                      disabled={!!running}
+                      disabled={busy}
                     >
                       {t("benchmark.localGguf.change")}
                     </button>
@@ -493,12 +518,10 @@ export default function BenchmarkView({ dockerDown, navPayload, benchmark }) {
                 <Select
                   value={model}
                   onChange={(e) => setModel(e.target.value)}
-                  disabled={!!running}
+                  disabled={busy}
                 >
                   {models.map((m) => {
-                    const compatible = engineIsApi
-                      ? true
-                      : engine === "llamacpp"
+                    const compatible = engine === "llamacpp"
                       ? !!m.hf_gguf
                       : engine === "ollama"
                       ? !!m.ollama_tag
@@ -512,7 +535,7 @@ export default function BenchmarkView({ dockerDown, navPayload, benchmark }) {
                     );
                   })}
                 </Select>
-                {!engineIsApi && !modelHasGguf && engine === "llamacpp" && (
+                {selectedModel && !modelHasGguf && engine === "llamacpp" && (
                   <p className="mt-1 text-xs text-amber-300">
                     {t("benchmark.model.noGguf")}
                   </p>
@@ -525,7 +548,7 @@ export default function BenchmarkView({ dockerDown, navPayload, benchmark }) {
                   label={t("benchmark.fields.quant")}
                   hint={loadingQuants ? t("benchmark.quant.checking") : t("benchmark.quant.singleRun")}
                 >
-                  <Select value={quant} onChange={(e) => setQuant(e.target.value)} disabled={!!running}>
+                  <Select value={quant} onChange={(e) => setQuant(e.target.value)} disabled={busy}>
                     {engineQuants.map((q) => {
                       const st = feasibleQuants[q];
                       const disabled = isQuantDisabled(st);
@@ -548,7 +571,7 @@ export default function BenchmarkView({ dockerDown, navPayload, benchmark }) {
                           key={q}
                           type="button"
                           onClick={() => !infeasible && toggleSweepQuant(q)}
-                          disabled={!!running || infeasible}
+                          disabled={busy || infeasible}
                           title={st ? t(statusLabelKey(st)) : undefined}
                           aria-pressed={selected}
                           className={`rounded-md border px-2 py-1 text-xs transition-opacity ${
@@ -575,7 +598,7 @@ export default function BenchmarkView({ dockerDown, navPayload, benchmark }) {
               <CompressionField
                 value={compression}
                 onChange={setCompression}
-                running={!!running}
+                running={busy}
                 model={selectedModel}
                 localModel={localModel}
                 customCtx={customCtx}
@@ -592,7 +615,7 @@ export default function BenchmarkView({ dockerDown, navPayload, benchmark }) {
                     type="checkbox"
                     checked={dflash}
                     onChange={(e) => setDflash(e.target.checked)}
-                    disabled={!!running}
+                    disabled={busy}
                     className="accent-indigo-500"
                   />
                   {t("benchmark.dflash.enable")}
@@ -603,7 +626,7 @@ export default function BenchmarkView({ dockerDown, navPayload, benchmark }) {
                       placeholder={t("benchmark.dflash.draftPlaceholder")}
                       value={dflashDraft}
                       onChange={(e) => setDflashDraft(e.target.value)}
-                      disabled={!!running}
+                      disabled={busy}
                     />
                     <div className="flex items-center gap-2 text-xs text-slate-400">
                       <span>{t("benchmark.dflash.specTokens")}</span>
@@ -612,7 +635,7 @@ export default function BenchmarkView({ dockerDown, navPayload, benchmark }) {
                         min="1"
                         value={dflashTokens}
                         onChange={(e) => setDflashTokens(e.target.value)}
-                        disabled={!!running}
+                        disabled={busy}
                         className="w-20"
                       />
                     </div>
@@ -624,12 +647,15 @@ export default function BenchmarkView({ dockerDown, navPayload, benchmark }) {
               </Field>
             )}
             {engineIsApi && (
-              <Field label={t("benchmark.fields.apiKey")} hint={t("benchmark.apiKey.hint")}>
+              <Field
+                label={t("benchmark.fields.apiKey")}
+                hint={t(savedKeys[engine] ? "benchmark.apiKey.saved" : "benchmark.apiKey.missing")}
+              >
                 <Input
                   type="password"
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
-                  disabled={!!running}
+                  disabled={busy}
                   placeholder="••••••••"
                 />
               </Field>
@@ -652,7 +678,7 @@ export default function BenchmarkView({ dockerDown, navPayload, benchmark }) {
                       key={p.id}
                       type="button"
                       onClick={() => togglePrompt(p.id)}
-                      disabled={!!running || blocked}
+                      disabled={busy || blocked}
                       title={blocked ? t("benchmark.prompts.blocked") : undefined}
                       aria-pressed={prompts.includes(p.id)}
                       className={`inline-flex items-center gap-1 rounded-md border px-3 py-1 text-xs transition disabled:cursor-not-allowed disabled:opacity-40 ${
@@ -679,7 +705,7 @@ export default function BenchmarkView({ dockerDown, navPayload, benchmark }) {
               onMode={setJudgeMode}
               judge={judgeApi}
               onJudge={setJudgeApi}
-              running={!!running}
+              running={busy}
             />
             {!engineIsApi && (
               <label className="flex items-center gap-2 text-xs text-slate-400">
@@ -687,44 +713,59 @@ export default function BenchmarkView({ dockerDown, navPayload, benchmark }) {
                   type="checkbox"
                   checked={keepAlive}
                   onChange={(e) => setKeepAlive(e.target.checked)}
-                  disabled={!!running}
+                  disabled={busy}
                 />
                 {t("benchmark.keepAlive")}
               </label>
             )}
             <div className="flex flex-wrap gap-2 pt-2">
-              {!running ? (
+              {(!busy || starting) && (
                 <>
-                  <Button onClick={start} disabled={!model || !prompts.length || !canRun}>
-                    <Play size={14} /> {t("benchmark.actions.launch")}
+                  <Button onClick={start} disabled={starting || !launchable}>
+                    {starting ? <Spinner /> : <Play size={14} />} {t("benchmark.actions.launch")}
                   </Button>
-                  {sweepQuants.length > 0 && !engineIsApi && (
-                    <Button onClick={startSweep} variant="success" disabled={!model || !canRun}>
+                  {sweepQuants.length > 0 && !engineIsApi && !localModel && (
+                    <Button
+                      onClick={startSweep}
+                      variant="success"
+                      disabled={starting || !launchable}
+                    >
                       <Play size={14} /> {t("benchmark.actions.sweep", { count: sweepQuants.length })}
                     </Button>
                   )}
                 </>
-              ) : (
+              )}
+              {running && !sweep && (
                 <Button variant="danger" onClick={stop}>
                   <Square size={14} /> {t("benchmark.actions.stop")}
                 </Button>
               )}
-              {activeSweep && (
-                <Button variant="danger" onClick={cancelSweep}>
-                  <Square size={14} /> {t("benchmark.actions.cancelSweep")}
-                </Button>
+              {sweep && (
+                <>
+                  <Button variant="danger" onClick={cancelSweep} disabled={sweep.cancelled}>
+                    {sweep.cancelled ? <Spinner /> : <Square size={14} />}{" "}
+                    {t(sweep.cancelled ? "benchmark.actions.cancelling" : "benchmark.actions.cancelSweep")}
+                  </Button>
+                  <span className="self-center text-xs text-slate-400">
+                    {t("benchmark.sweep.progress", {
+                      done: sweep.runs.length,
+                      total: sweep.queue.length,
+                      quant: sweep.runs.at(-1)?.quant || "…",
+                    })}
+                  </span>
+                </>
               )}
               {running && (
                 <span className="self-center text-xs text-slate-500">{t("benchmark.runLabel", { id: running })}</span>
               )}
             </div>
-            {!engineIsApi && !running && (
+            {!engineIsApi && !busy && (
               <EngineHint engine={engine} selectedEngine={selectedEngine} selectedModel={selectedModel} />
             )}
           </div>
         </Card>
 
-        <RunningPanel events={events} progress={progress} running={!!running} />
+        <RunningPanel events={events} progress={progress} running={busy} failures={failures} />
 
         {results.length > 0 && (
           <Card title={t("benchmark.results.title")} className="lg:col-span-2">
@@ -732,6 +773,7 @@ export default function BenchmarkView({ dockerDown, navPayload, benchmark }) {
               <table className="min-w-full text-sm">
                 <thead className="text-left text-xs uppercase tracking-wider text-slate-500">
                   <tr className="border-b border-slate-800">
+                    {showQuant && <th className="py-2 pr-3">{t("benchmark.fields.quant")}</th>}
                     <th className="py-2 pr-3">{t("benchmark.results.colPrompt")}</th>
                     <th className="py-2 pr-3">{t("benchmark.results.colTtft")}</th>
                     <th className="py-2 pr-3">{t("benchmark.results.colDecode")}</th>
@@ -744,27 +786,38 @@ export default function BenchmarkView({ dockerDown, navPayload, benchmark }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {results.map((r, i) => (
-                    <tr key={i} className="border-b border-slate-900">
+                  {results.map((r) => (
+                    <tr key={`${r.run_id}:${r.prompt_id}`} className="border-b border-slate-900">
+                      {showQuant && (
+                        <td className="py-2 pr-3">
+                          {r.quant ? <Badge tone="indigo">{r.quant}</Badge> : "—"}
+                        </td>
+                      )}
                       <td className="py-2 pr-3 font-medium">{r.prompt_id}</td>
                       <td className="py-2 pr-3 tabular-nums">
-                        {r.ttft_ms} ms
+                        {r.error ? "—" : `${r.ttft_ms} ms`}
                         {r.ttft_std ? <span className="text-slate-500"> ±{r.ttft_std}</span> : null}
                         {r.n_samples > 1 ? (
                           <span className="ml-1 text-[10px] text-slate-600">n={r.n_samples}</span>
                         ) : null}
                       </td>
                       <td className="py-2 pr-3 tabular-nums">
-                        {r.tps}
+                        {r.error ? "—" : r.tps}
                         {r.tps_std ? <span className="text-slate-500"> ±{r.tps_std}</span> : null}
                       </td>
                       <td className="py-2 pr-3 tabular-nums">{r.prefill_tps || "—"}</td>
-                      <td className="py-2 pr-3 tabular-nums">{r.vram_gb} GB</td>
-                      <td className="py-2 pr-3 tabular-nums">{r.ram_gb} GB</td>
-                      <td className="py-2 pr-3 tabular-nums">{r.quality}</td>
+                      <td className="py-2 pr-3 tabular-nums">{r.error ? "—" : `${r.vram_gb} GB`}</td>
+                      <td className="py-2 pr-3 tabular-nums">{r.error ? "—" : `${r.ram_gb} GB`}</td>
+                      <td className="py-2 pr-3 tabular-nums">{r.error ? "—" : r.quality ?? "—"}</td>
                       <td className="py-2 pr-3 tabular-nums">{r.ctx_used}</td>
                       <td className="py-2 pr-3">
-                        {r.error ? <Badge tone="rose">{t("benchmark.results.statusError")}</Badge> : <Badge tone="emerald">{t("benchmark.results.statusOk")}</Badge>}
+                        {r.error ? (
+                          <Badge tone="rose" title={r.error}>
+                            {t("benchmark.results.statusError")}
+                          </Badge>
+                        ) : (
+                          <Badge tone="emerald">{t("benchmark.results.statusOk")}</Badge>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -1010,9 +1063,16 @@ function CompressionField({ value, onChange, running, model, localModel, customC
         <Field
           label={t("benchmark.context.label")}
           hint={t("benchmark.context.hint")}
+          error={
+            !isContextValid(customCtx) &&
+            t("benchmark.context.invalid", { min: CTX_MIN, max: CTX_MAX })
+          }
         >
           <Input
             type="number"
+            min={CTX_MIN}
+            max={CTX_MAX}
+            aria-invalid={!isContextValid(customCtx)}
             placeholder={t("benchmark.context.placeholder")}
             value={customCtx}
             onChange={(e) => onCustomCtx(e.target.value)}
@@ -1219,7 +1279,7 @@ function EngineMatrix({ recs, loading, selectedEngine, onSelect }) {
   );
 }
 
-function RunningPanel({ events, progress, running }) {
+function RunningPanel({ events, progress, running, failures }) {
   const t = useT();
   const logRef = useRef(null);
   useEffect(() => {
@@ -1228,6 +1288,16 @@ function RunningPanel({ events, progress, running }) {
 
   return (
     <Card title={t("benchmark.running.title")}>
+      {failures.map((f) => (
+        <div
+          key={f.run_id}
+          role="alert"
+          className="mb-3 break-words rounded border border-rose-700/40 bg-rose-950/40 p-3 text-sm text-rose-200"
+        >
+          <strong>{t("benchmark.running.failed", { quant: f.quant || "" })}</strong>{" "}
+          {translateDetail(f.error, t)}
+        </div>
+      ))}
       <BootstrapProgress progress={progress} />
       <TokensProgress progress={progress} />
 
@@ -1256,6 +1326,20 @@ function BootstrapProgress({ progress }) {
     );
   }
   if (progress.kind === "model.download") {
+    const label = {
+      "model.verify": t("benchmark.bootstrap.verifyingModel"),
+      "model.retry": t("benchmark.bootstrap.retryingModel", {
+        attempt: progress.attempt,
+        max: progress.max,
+      }),
+    }[progress.phase];
+    if (label) {
+      return (
+        <div className="rounded border border-purple-700/40 bg-purple-950/20 p-3 text-sm text-purple-200">
+          {label}
+        </div>
+      );
+    }
     return (
       <PhasePanel label={t("benchmark.bootstrap.downloadingModel", { name: progress.name || "GGUF" })} progress={progress} color="purple" />
     );
@@ -1394,7 +1478,13 @@ function LogLine({ evt }) {
     return <div className="text-slate-300">[start] run={evt.run_id} total={evt.total}</div>;
   }
   if (evt.type === "done") {
-    return <div className="text-slate-300">[done] run={evt.run_id}</div>;
+    return (
+      <div className={evt.error ? "text-rose-400" : "text-slate-300"}>
+        [done] run={evt.run_id}
+        {evt.cancelled ? " · cancelled" : ""}
+        {evt.error ? ` · ${evt.error}` : ""}
+      </div>
+    );
   }
   return <div className="text-slate-500">{JSON.stringify(evt)}</div>;
 }

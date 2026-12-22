@@ -21,7 +21,7 @@ export default function SettingsView() {
         if (!cancelled) setHw(res);
       })
       .catch((e) => {
-        if (!cancelled) setError(humanizeError(e, t("settings.hardware.loadError")));
+        if (!cancelled) setError(humanizeError(e, t, t("settings.hardware.loadError")));
       });
     return () => {
       cancelled = true;
@@ -159,7 +159,7 @@ function ApiKeysCard() {
       await refresh();
       toast.success(t("settings.apiKeys.saved", { provider: providerLabel(id) }));
     } catch (e) {
-      toast.error(humanizeError(e, t("settings.apiKeys.saveError")));
+      toast.error(humanizeError(e, t, t("settings.apiKeys.saveError")));
     }
   };
 
@@ -169,7 +169,7 @@ function ApiKeysCard() {
       await refresh();
       toast.success(t("settings.apiKeys.deleted", { provider: providerLabel(id) }));
     } catch (e) {
-      toast.error(humanizeError(e, t("settings.apiKeys.deleteError")));
+      toast.error(humanizeError(e, t, t("settings.apiKeys.deleteError")));
     }
   };
 

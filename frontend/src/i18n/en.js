@@ -36,6 +36,26 @@ export const en = {
     back: "Back",
     closeNotification: "Close notification",
   },
+  errors: {
+    offline: "Could not reach the backend (localhost:7777). Is it running?",
+    internal: "Internal backend error. Check its logs.",
+    rejected: "Request rejected (HTTP {code}).",
+    generic: "Something went wrong",
+    benchmarkRunning: "A benchmark is running. Stop it or wait for it to finish.",
+    sweepRunning: "A quantization sweep is running. Stop it or wait for it to finish.",
+    measurementRunning: "A quality measurement is running. Cancel it or wait for it to finish.",
+    modelServed: "A model is being served. Stop it first in Serve / MCP.",
+    perplexityMissing: "llama-perplexity is missing. Install the llama.cpp engine from Engines first.",
+    moduleDisabled: "The “{name}” module is off. Turn it on in Modules.",
+  },
+  runStatus: {
+    running: "running",
+    done: "done",
+    error: "error",
+    cancelled: "cancelled",
+    interrupted: "interrupted",
+    unknown: "unknown",
+  },
   compat: {
     label: {
       ok: "100% GPU",
@@ -75,6 +95,15 @@ export const en = {
     benchmarkRunning: "Benchmark running",
     viewLoadError: "This view could not be loaded.",
     backendStatus: "backend",
+    connection: {
+      checking: "connecting",
+      offline: "offline",
+    },
+    connecting: {
+      title: "Connecting to the backend…",
+      body: "It can take a few seconds when the app opens.",
+      offline: "The backend (localhost:7777) is not answering yet. The view will show up as soon as it does.",
+    },
     docker: "Docker {version}",
     noDocker: "no Docker",
     dockerUnavailable: "Docker unavailable",

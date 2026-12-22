@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Trash2, GitCompare, X, Inbox, Download } from "lucide-react";
+import { Trash2, GitCompare, X, Inbox, Download, Square } from "lucide-react";
 import {
   BarChart,
   Bar,
@@ -10,19 +10,25 @@ import {
   CartesianGrid,
   Legend,
 } from "recharts";
-import { api, humanizeError } from "../api";
+import { api, humanizeError, translateDetail } from "../api";
 import { PageHeader, Card, Button, Badge, Stat, Empty } from "../components/ui.jsx";
 import { useToast } from "../components/toast.jsx";
 import { useT } from "../i18n/index.jsx";
 import { exportRunsCsv, exportRunsJson, kvLabel } from "../lib/exportResults.js";
+import {
+  average,
+  compareRows,
+  compareSeries,
+  fmt,
+  goodResults,
+  peak,
+  safeParse,
+  statusLabel,
+  statusTone,
+} from "../lib/runs.js";
 
 const PROMPT_ORDER = ["reasoning", "code", "summary", "chat"];
-// Claves i18n para el estado de una run (run.status del backend: running | done | error).
-const STATUS_LABEL_KEY = {
-  done: "history.list.status.done",
-  error: "history.list.status.error",
-  running: "history.list.status.running",
-};
+const LIVE_REFRESH_MS = 3000;
 
 export default function HistoryView({ onNavigate }) {
   const t = useT();
@@ -38,12 +44,21 @@ export default function HistoryView({ onNavigate }) {
     api
       .listHistory()
       .then(setRuns)
-      .catch((e) => toast.error(humanizeError(e, t("history.toast.loadError"))))
+      .catch((e) => toast.error(humanizeError(e, t, t("history.toast.loadError"))))
       .finally(() => setLoading(false));
   useEffect(() => {
     refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Con algo en marcha la lista se refresca sola, sin avisos: si falla, ya lo hará la próxima.
+  const live = runs.some((r) => r.status === "running");
+  useEffect(() => {
+    if (!live) return undefined;
+    const id = setInterval(() => api.listHistory().then(setRuns).catch(() => {}), LIVE_REFRESH_MS);
+    return () => clearInterval(id);
+  }, [live]);
+  const selectedStatus = runs.find((r) => r.id === selected)?.status;
 
   // Evita una condición de carrera al cambiar rápido de run seleccionada: si la respuesta
   // de una selección anterior llega después que la de la actual, no debe pisar el detail.
@@ -60,7 +75,24 @@ export default function HistoryView({ onNavigate }) {
     return () => {
       cancelled = true;
     };
-  }, [selected]);
+    // `selectedStatus`: al terminar el run que se está viendo, sus resultados ya existen.
+  }, [selected, selectedStatus]);
+
+  const [stopping, setStopping] = useState(new Set());
+  const stop = async (id) => {
+    setStopping((s) => new Set(s).add(id));
+    try {
+      await api.stopBenchmark(id);
+      await refresh();
+    } catch (e) {
+      setStopping((s) => {
+        const next = new Set(s);
+        next.delete(id);
+        return next;
+      });
+      toast.error(humanizeError(e, t, t("history.toast.stopError")));
+    }
+  };
 
   const remove = async (id) => {
     const prev = runs;
@@ -76,7 +108,7 @@ export default function HistoryView({ onNavigate }) {
       toast.success(t("history.toast.deleteSuccess"));
     } catch (e) {
       setRuns(prev); // revertir si el backend falla
-      toast.error(humanizeError(e, t("history.toast.deleteError")));
+      toast.error(humanizeError(e, t, t("history.toast.deleteError")));
     }
   };
 
@@ -94,7 +126,7 @@ export default function HistoryView({ onNavigate }) {
       const data = await api.compareHistory(Array.from(checked));
       setComparison(data);
     } catch (e) {
-      toast.error(humanizeError(e, t("history.toast.compareError")));
+      toast.error(humanizeError(e, t, t("history.toast.compareError")));
     }
   };
 
@@ -171,22 +203,31 @@ export default function HistoryView({ onNavigate }) {
                     {r.notes && (
                       <div className="mt-0.5 truncate text-xs text-slate-600">{r.notes}</div>
                     )}
+                    {r.error && (
+                      <div className="mt-0.5 truncate text-xs text-rose-300" title={r.error}>
+                        {translateDetail(r.error, t)}
+                      </div>
+                    )}
                   </button>
-                  <Badge
-                    tone={
-                      r.status === "done" ? "emerald" : r.status === "error" ? "rose" : "amber"
-                    }
-                  >
-                    {STATUS_LABEL_KEY[r.status] ? t(STATUS_LABEL_KEY[r.status]) : r.status}
-                  </Badge>
-                  <button
-                    onClick={() => remove(r.id)}
-                    className="rounded text-slate-500 transition hover:text-rose-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
-                    title={t("history.list.deleteTitle")}
-                    aria-label={t("history.list.deleteAriaLabel")}
-                  >
-                    <Trash2 size={14} />
-                  </button>
+                  <Badge tone={statusTone(r.status)}>{statusLabel(r.status, t)}</Badge>
+                  {r.status === "running" ? (
+                    <button
+                      onClick={() => stop(r.id)}
+                      disabled={stopping.has(r.id)}
+                      className="inline-flex items-center gap-1 rounded border border-rose-700/50 px-1.5 py-0.5 text-[11px] leading-none text-rose-300 transition hover:bg-rose-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400 disabled:opacity-50"
+                    >
+                      <Square size={10} /> {t("history.list.stop")}
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => remove(r.id)}
+                      className="rounded text-slate-500 transition hover:text-rose-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+                      title={t("history.list.deleteTitle")}
+                      aria-label={t("history.list.deleteAriaLabel")}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  )}
                 </li>
               );
             })}
@@ -219,22 +260,8 @@ function ComparisonPanel({ data, onClose }) {
     );
   }, [data]);
 
-  const chartData = (metric) =>
-    allPrompts.map((p) => {
-      const row = { prompt: p };
-      data.forEach((d) => {
-        const opts = safeParse(d.run.opts_json);
-        const label = `${opts.model || d.run.engine} ${opts.quant || ""}`.trim();
-        const r = d.results.find((x) => x.prompt_id === p);
-        row[label] = r ? r[metric] : 0;
-      });
-      return row;
-    });
-
-  const labels = data.map((d) => {
-    const o = safeParse(d.run.opts_json);
-    return `${o.model || d.run.engine} ${o.quant || ""}`.trim();
-  });
+  const chartData = (metric) => compareRows(data, allPrompts, metric);
+  const series = compareSeries(data);
 
   // Serie categórica cálida (forja): ember, ámbar, link cálido, verde permitido, gold, brasa.
   const palette = ["#FF6A00", "#FFB02E", "#FFB86B", "#8FD06B", "#FFD76A", "#E0480F"];
@@ -274,11 +301,7 @@ function ComparisonPanel({ data, onClose }) {
             <tbody>
               {data.map((d) => {
                 const o = safeParse(d.run.opts_json);
-                const ok = d.results.filter((r) => !r.error);
-                const avg = (k) =>
-                  ok.length ? ok.reduce((s, r) => s + (r[k] || 0), 0) / ok.length : 0;
-                const peak = (k) =>
-                  ok.length ? Math.max(...ok.map((r) => r[k] || 0)) : 0;
+
                 return (
                   <tr key={d.run.id} className="border-b border-slate-900">
                     <td className="py-2 pr-3 font-mono text-xs text-slate-400">{d.run.id}</td>
@@ -290,11 +313,15 @@ function ComparisonPanel({ data, onClose }) {
                     <td className="py-2 pr-3">{kvLabel(o) || "—"}</td>
                     <td className="py-2 pr-3 tabular-nums">{o.engine_opts?.contextLen || "—"}</td>
                     <td className="py-2 pr-3 tabular-nums text-emerald-300">
-                      {avg("tps").toFixed(1)}
+                      {fmt(average(d.results, "tps"))}
                     </td>
-                    <td className="py-2 pr-3 tabular-nums">{Math.round(avg("ttft_ms"))} ms</td>
-                    <td className="py-2 pr-3 tabular-nums">{avg("quality").toFixed(1)}</td>
-                    <td className="py-2 pr-3 tabular-nums">{peak("vram_gb").toFixed(2)} GB</td>
+                    <td className="py-2 pr-3 tabular-nums">
+                      {fmt(average(d.results, "ttft_ms"), 0, " ms")}
+                    </td>
+                    <td className="py-2 pr-3 tabular-nums">{fmt(average(d.results, "quality"))}</td>
+                    <td className="py-2 pr-3 tabular-nums">
+                      {fmt(peak(d.results, "vram_gb"), 2, " GB")}
+                    </td>
                   </tr>
                 );
               })}
@@ -304,16 +331,16 @@ function ComparisonPanel({ data, onClose }) {
       </Card>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <CompareChart title={t("history.comparison.charts.tps")} data={chartData("tps")} keys={labels} palette={palette} />
-        <CompareChart title={t("history.comparison.charts.ttft")} data={chartData("ttft_ms")} keys={labels} palette={palette} />
-        <CompareChart title={t("history.comparison.charts.quality")} data={chartData("quality")} keys={labels} palette={palette} />
-        <CompareChart title={t("history.comparison.charts.vram")} data={chartData("vram_gb")} keys={labels} palette={palette} />
+        <CompareChart title={t("history.comparison.charts.tps")} data={chartData("tps")} series={series} palette={palette} />
+        <CompareChart title={t("history.comparison.charts.ttft")} data={chartData("ttft_ms")} series={series} palette={palette} />
+        <CompareChart title={t("history.comparison.charts.quality")} data={chartData("quality")} series={series} palette={palette} />
+        <CompareChart title={t("history.comparison.charts.vram")} data={chartData("vram_gb")} series={series} palette={palette} />
       </div>
     </>
   );
 }
 
-function CompareChart({ title, data, keys, palette }) {
+function CompareChart({ title, data, series, palette }) {
   return (
     <Card title={title}>
       <div className="h-64">
@@ -331,8 +358,8 @@ function CompareChart({ title, data, keys, palette }) {
               }}
             />
             <Legend wrapperStyle={{ fontSize: 11 }} />
-            {keys.map((k, i) => (
-              <Bar key={k} dataKey={k} fill={palette[i % palette.length]} />
+            {series.map((s, i) => (
+              <Bar key={s.key} dataKey={s.key} name={s.name} fill={palette[i % palette.length]} />
             ))}
           </BarChart>
         </ResponsiveContainer>
@@ -345,11 +372,18 @@ function RunDetail({ detail }) {
   const t = useT();
   const { run, results } = detail;
   const opts = safeParse(run.opts_json);
-  const ok = results.filter((r) => !r.error);
-  const avg = (k) => (ok.length ? ok.reduce((s, r) => s + (r[k] || 0), 0) / ok.length : 0);
+  const ok = goodResults(results);
 
   return (
     <>
+      {run.error && (
+        <div
+          role="alert"
+          className="break-words rounded border border-rose-700/40 bg-rose-950/40 p-3 text-sm text-rose-200"
+        >
+          {translateDetail(run.error, t)}
+        </div>
+      )}
       <Card
         title={t("history.detail.cardTitle", { id: run.id })}
         actions={<ExportButtons data={detail} prefix={`inferbench-${run.id}`} />}
@@ -359,16 +393,16 @@ function RunDetail({ detail }) {
           <Stat label={t("history.detail.stats.model")} value={opts.model || "—"} />
           <Stat label={t("history.detail.stats.quant")} value={opts.quant || "—"} tone="accent" />
           <Stat label={t("history.detail.stats.results")} value={`${ok.length}/${results.length}`} />
-          <Stat label={t("history.detail.stats.avgTtft")} value={`${Math.round(avg("ttft_ms"))} ms`} tone="success" />
-          <Stat label={t("history.detail.stats.avgTps")} value={avg("tps").toFixed(1)} tone="success" />
-          <Stat label={t("history.detail.stats.avgQuality")} value={avg("quality").toFixed(1)} />
+          <Stat label={t("history.detail.stats.avgTtft")} value={fmt(average(results, "ttft_ms"), 0, " ms")} tone="success" />
+          <Stat label={t("history.detail.stats.avgTps")} value={fmt(average(results, "tps"))} tone="success" />
+          <Stat label={t("history.detail.stats.avgQuality")} value={fmt(average(results, "quality"))} />
           <Stat
             label={t("history.detail.stats.vramPeak")}
-            value={`${Math.max(...(ok.map((r) => r.vram_gb || 0).concat([0]))).toFixed(2)} GB`}
+            value={fmt(peak(results, "vram_gb"), 2, " GB")}
           />
           <Stat
             label={t("history.detail.stats.ramPeak")}
-            value={`${Math.max(...(ok.map((r) => r.ram_gb || 0).concat([0]))).toFixed(2)} GB`}
+            value={fmt(peak(results, "ram_gb"), 2, " GB")}
           />
         </div>
         {opts.engine_opts && Object.keys(opts.engine_opts).length > 0 && (
@@ -427,20 +461,20 @@ function RunDetail({ detail }) {
                   <td className="py-2 pr-3">{r.model_id}</td>
                   <td className="py-2 pr-3">{r.prompt_id}</td>
                   <td className="py-2 pr-3 tabular-nums">
-                    {r.ttft_ms} ms
+                    {r.error ? "—" : `${r.ttft_ms} ms`}
                     {r.ttft_std ? <span className="text-slate-500"> ±{r.ttft_std}</span> : null}
                     {r.n_samples > 1 ? (
                       <span className="ml-1 text-[10px] text-slate-600">n={r.n_samples}</span>
                     ) : null}
                   </td>
                   <td className="py-2 pr-3 tabular-nums">
-                    {r.tps}
+                    {r.error ? "—" : r.tps}
                     {r.tps_std ? <span className="text-slate-500"> ±{r.tps_std}</span> : null}
                   </td>
                   <td className="py-2 pr-3 tabular-nums">{r.prefill_tps || "—"}</td>
-                  <td className="py-2 pr-3 tabular-nums">{r.vram_gb} GB</td>
-                  <td className="py-2 pr-3 tabular-nums">{r.ram_gb} GB</td>
-                  <td className="py-2 pr-3 tabular-nums">{r.quality}</td>
+                  <td className="py-2 pr-3 tabular-nums">{r.error ? "—" : `${r.vram_gb} GB`}</td>
+                  <td className="py-2 pr-3 tabular-nums">{r.error ? "—" : `${r.ram_gb} GB`}</td>
+                  <td className="py-2 pr-3 tabular-nums">{r.error ? "—" : r.quality ?? "—"}</td>
                   <td className="py-2 pr-3 tabular-nums">{r.ctx_used}</td>
                   <td className="py-2 pr-3 text-xs text-rose-300">{r.error || "—"}</td>
                 </tr>
@@ -493,10 +527,3 @@ function ExportButtons({ data, prefix }) {
   );
 }
 
-function safeParse(s) {
-  try {
-    return JSON.parse(s);
-  } catch {
-    return {};
-  }
-}

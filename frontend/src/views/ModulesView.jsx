@@ -50,7 +50,7 @@ export default function ModulesView({ navPayload }) {
       } else if (/failed to fetch|networkerror|load failed/i.test(msg)) {
         toast.error(t("modules.toast.offline"));
       } else {
-        toast.error(humanizeError(e, t("modules.toast.error")));
+        toast.error(humanizeError(e, t, t("modules.toast.error")));
       }
     } finally {
       setPending(null);

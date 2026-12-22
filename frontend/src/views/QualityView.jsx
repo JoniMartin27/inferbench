@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Ruler, Play, Square, Loader2, CircleAlert } from "lucide-react";
-import { api, humanizeError } from "../api";
+import { api, humanizeError, httpStatus, translateDetail } from "../api";
 import { PageHeader, Card, Button, Badge, Empty, Spinner } from "../components/ui.jsx";
 import { useToast } from "../components/toast.jsx";
 import { useT } from "../i18n/index.jsx";
@@ -10,6 +10,7 @@ import { useT } from "../i18n/index.jsx";
 // otra palabra una de cada diez veces, que ya no es "la misma configuración un poco peor".
 const SAME_TOP_BIEN = 95;
 const SAME_TOP_REGULAR = 90;
+const RECONNECT_MS = 1500;
 
 function toneSameTop(pct) {
   if (pct == null) return "slate";
@@ -38,133 +39,172 @@ export default function QualityView() {
       setResultados(r);
     } catch (e) {
       setCandidatos([]);
-      toast.error(humanizeError(e, t("quality.toast.loadError")));
+      toast.error(humanizeError(e, t, t("quality.toast.loadError")));
     }
   }, [toast, t]);
 
+  // Sigue el progreso de una medida. Cada final pasa por `terminar`, que cierra el stream y
+  // avisa una sola vez: el cierre del servidor tras un `error` también dispara `onerror`.
+  const seguir = useCallback(
+    (nuevo) => {
+      esRef.current?.close();
+      setJob(nuevo);
+      setProgreso((p) => p || { quant: null, chunk: 0 }); // al reconectar se conserva
+
+      const es = new EventSource(api.qualityStreamUrl(nuevo.id));
+      esRef.current = es;
+      const terminar = (avisar) => {
+        es.close();
+        if (esRef.current !== es) return; // ya lo ha cerrado otro: cancelar, desmontar
+        esRef.current = null;
+        setJob(null);
+        setProgreso(null);
+        avisar?.();
+        cargar();
+      };
+      es.onmessage = (ev) => {
+        const e = JSON.parse(ev.data);
+        if (e.type === "measuring") setProgreso({ quant: e.quant, chunk: 0 });
+        else if (e.type === "progress") setProgreso((p) => ({ ...p, chunk: e.chunk }));
+        else if (e.type === "error") {
+          const texto = translateDetail(e.detail, t) || t("quality.toast.measureError");
+          terminar(() => toast.error(texto));
+        } else if (e.type === "cancelled") terminar();
+        else if (e.type === "done") terminar(() => toast.success(t("quality.toast.done")));
+      };
+      es.onerror = async () => {
+        es.close();
+        // Un corte de la conexión no para la medida: se pregunta si sigue. La pausa evita
+        // reintentar en bucle si el stream falla nada más abrirse.
+        await new Promise((r) => setTimeout(r, RECONNECT_MS));
+        const activa = await api.qualityActive().catch(() => null);
+        if (esRef.current !== es) return;
+        if (activa?.job?.id === nuevo.id) seguir(nuevo);
+        else terminar(() => toast.error(t("quality.toast.streamLost")));
+      };
+    },
+    [cargar, toast, t]
+  );
+
   useEffect(() => {
+    let vivo = true;
     cargar();
-    // Cerrar el stream al desmontar: si no, sigue recibiendo eventos de un componente
-    // que ya no existe y React avisa de un setState sobre algo desmontado.
-    return () => esRef.current?.close();
-  }, [cargar]);
+    // La medida corre en el backend: al volver a la vista se retoma su progreso.
+    api
+      .qualityActive()
+      .then(({ job: activo }) => {
+        if (vivo && activo && !esRef.current) seguir(activo);
+      })
+      .catch(() => {}); // backend sin esta ruta: se empieza sin progreso
+    return () => {
+      vivo = false;
+      const es = esRef.current;
+      esRef.current = null;
+      es?.close();
+    };
+    // Solo al montar: `t` cambia con el idioma y no debe cortar el stream.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function medir(modelo) {
     try {
       const { job_id } = await api.qualityMeasure({ modelo, ngl: 0 });
-      setJob({ id: job_id, modelo });
-      setProgreso({ quant: null, chunk: 0, medidas: [] });
-
-      const es = new EventSource(api.qualityStreamUrl(job_id));
-      esRef.current = es;
-      es.onmessage = (ev) => {
-        const e = JSON.parse(ev.data);
-        if (e.type === "measuring") setProgreso((p) => ({ ...p, quant: e.quant, chunk: 0 }));
-        else if (e.type === "progress") setProgreso((p) => ({ ...p, chunk: e.chunk }));
-        else if (e.type === "measured")
-          setProgreso((p) => ({ ...p, medidas: [...(p?.medidas || []), e] }));
-        else if (e.type === "error") toast.error(e.detail || t("quality.toast.measureError"));
-        else if (e.type === "done") {
-          es.close();
-          setJob(null);
-          setProgreso(null);
-          cargar();
-          toast.success(t("quality.toast.done"));
-        }
-      };
-      es.onerror = () => {
-        es.close();
-        setJob(null);
-        setProgreso(null);
-        toast.error(t("quality.toast.streamLost"));
-      };
+      seguir({ id: job_id, modelo });
     } catch (e) {
-      toast.error(humanizeError(e, t("quality.toast.measureError")));
+      toast.error(humanizeError(e, t, t("quality.toast.measureError")));
+      if (httpStatus(e) !== 409) return;
+      // Hay otra en marcha (lanzada desde otra ventana): se enseña esa.
+      const activa = await api.qualityActive().catch(() => null);
+      if (activa?.job) seguir(activa.job);
     }
   }
 
   async function cancelar() {
     if (!job) return;
+    const es = esRef.current;
+    esRef.current = null;
+    es?.close();
+    setJob(null);
+    setProgreso(null);
     try {
       await api.qualityCancel(job.id);
     } catch {
-      /* si ya terminó, el stream lo cierra igual */
+      /* ya había terminado */
     }
-    esRef.current?.close();
-    setJob(null);
-    setProgreso(null);
+    cargar();
   }
 
   const porModelo = Object.fromEntries(resultados.map((r) => [r.modelo, r]));
 
   return (
-    <div className="space-y-6">
+    <>
       <PageHeader
         eyebrow={t("quality.eyebrow")}
         title={t("quality.title")}
         subtitle={t("quality.subtitle")}
       />
+      <div className="space-y-6 p-8">
+        <Card variant="flat" icon={Ruler} title={t("quality.explain.title")}>
+          <p className="text-sm text-slate-400">{t("quality.explain.body")}</p>
+        </Card>
 
-      <Card variant="flat" icon={Ruler} title={t("quality.explain.title")}>
-        <p className="text-sm text-slate-400">{t("quality.explain.body")}</p>
-      </Card>
+        {candidatos === null && <Spinner />}
 
-      {candidatos === null && <Spinner />}
+        {candidatos?.length === 0 && (
+          <Empty
+            icon={Ruler}
+            title={t("quality.empty.title")}
+            body={t("quality.empty.body")}
+          />
+        )}
 
-      {candidatos?.length === 0 && (
-        <Empty
-          icon={Ruler}
-          title={t("quality.empty.title")}
-          body={t("quality.empty.body")}
-        />
-      )}
-
-      {candidatos?.map((c) => {
-        const res = porModelo[c.modelo];
-        const midiendoEste = job?.modelo === c.modelo;
-        return (
-          <Card
-            key={c.modelo}
-            title={c.modelo}
-            actions={
-              midiendoEste ? (
-                <Button variant="ghost" size="sm" onClick={cancelar}>
-                  <Square size={13} /> {t("quality.cancel")}
-                </Button>
-              ) : (
-                <Button size="sm" onClick={() => medir(c.modelo)} disabled={!!job}>
-                  <Play size={13} /> {res ? t("quality.remeasure") : t("quality.measure")}
-                </Button>
-              )
-            }
-          >
-            <div className="mb-3 flex flex-wrap items-center gap-1.5 text-[11px]">
-              <Badge tone="slate">{t("quality.quants", { n: c.quants.length })}</Badge>
-              <Badge tone="indigo">{t("quality.reference", { q: c.referencia })}</Badge>
-              <Badge tone="slate">{c.tamano_total_gb} GB</Badge>
-            </div>
-
-            {midiendoEste && (
-              <div className="mb-3 flex items-center gap-2 text-sm text-amber-300">
-                <Loader2 size={14} className="animate-spin" />
-                {t("quality.measuring", {
-                  quant: progreso?.quant || "…",
-                  chunk: progreso?.chunk || 0,
-                })}
+        {candidatos?.map((c) => {
+          const res = porModelo[c.modelo];
+          const midiendoEste = job?.modelo === c.modelo;
+          return (
+            <Card
+              key={c.modelo}
+              title={c.modelo}
+              actions={
+                midiendoEste ? (
+                  <Button variant="ghost" size="sm" onClick={cancelar}>
+                    <Square size={13} /> {t("quality.cancel")}
+                  </Button>
+                ) : (
+                  <Button size="sm" onClick={() => medir(c.modelo)} disabled={!!job}>
+                    <Play size={13} /> {res ? t("quality.remeasure") : t("quality.measure")}
+                  </Button>
+                )
+              }
+            >
+              <div className="mb-3 flex flex-wrap items-center gap-1.5 text-[11px]">
+                <Badge tone="slate">{t("quality.quants", { n: c.quants.length })}</Badge>
+                <Badge tone="indigo">{t("quality.reference", { q: c.referencia })}</Badge>
+                <Badge tone="slate">{c.tamano_total_gb} GB</Badge>
               </div>
-            )}
 
-            {res ? (
-              <TablaDanio res={res} t={t} />
-            ) : (
-              !midiendoEste && (
-                <p className="text-sm text-slate-500">{t("quality.notMeasured")}</p>
-              )
-            )}
-          </Card>
-        );
-      })}
-    </div>
+              {midiendoEste && (
+                <div className="mb-3 flex items-center gap-2 text-sm text-amber-300">
+                  <Loader2 size={14} className="animate-spin" />
+                  {t("quality.measuring", {
+                    quant: progreso?.quant || "…",
+                    chunk: progreso?.chunk || 0,
+                  })}
+                </div>
+              )}
+
+              {res ? (
+                <TablaDanio res={res} t={t} />
+              ) : (
+                !midiendoEste && (
+                  <p className="text-sm text-slate-500">{t("quality.notMeasured")}</p>
+                )
+              )}
+            </Card>
+          );
+        })}
+      </div>
+    </>
   );
 }
 

@@ -46,7 +46,7 @@ def test_optimal_config_moe_offload_scales_with_chosen_quant():
     m = get_model("qwen3-30b-a3b")
     assert m is not None and m.is_moe
     hw = _hw(8.0)
-    snap = compat.HardwareSnapshot(vram_gb=hw.primary_vram_gb, ram_gb=hw.ram_gb)
+    snap = compat.HardwareSnapshot.from_hardware(hw)
 
     off_q4 = optimizer._estimate_moe_offload(m, snap, "Q4_K_M")
     off_q8 = optimizer._estimate_moe_offload(m, snap, "Q8_0")

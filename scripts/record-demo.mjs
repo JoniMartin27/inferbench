@@ -392,14 +392,15 @@ async function tour(page, camera) {
 
 // --- Principal --------------------------------------------------------------------------------
 
-mkdirSync(OUT, { recursive: true });
-// Lo de la vez anterior se quita ya: si esta falla, no puede pasar por la nueva.
-for (const file of ["toma.mp4", "escaleta.txt", "frames.txt", "fallo.png"]) rmSync(join(OUT, file), { force: true });
 if (!DRY) {
   assertGpuFree();
   await warnIfBusy();
 }
-const browser = await chromium.launch({ channel: "chrome", args: ["--force-color-profile=srgb"] });
+mkdirSync(OUT, { recursive: true });
+// Lo de la vez anterior se quita ya: si esta falla, no puede pasar por la nueva.
+for (const file of ["toma.mp4", "escaleta.txt", "frames.txt", "fallo.png"]) rmSync(join(OUT, file), { force: true });
+// Ctrl+C lo atiende `release`: Playwright cerraría el proceso sin esperar a soltar la GPU.
+const browser = await chromium.launch({ channel: "chrome", handleSIGINT: false, args: ["--force-color-profile=srgb"] });
 const problems = [];
 let sweepId = null;
 const release = async () => {

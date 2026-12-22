@@ -134,24 +134,21 @@ function LocalList({ query, onPick }) {
         const rows = files.filter(
           (f) => !f.is_projector && !f.error && matches(query, f.filename, f.name, f.architecture),
         );
-        if (!rows.length) {
-          return (
-            <div className="p-6">
-              <PickerCount n={0} />
-              <EmptyState
-                icon={FolderSearch}
-                title={query ? t("picker.empty") : t("picker.noLocal")}
-                action={!query && <Button to="/settings/folders">{t("picker.addFolder")}</Button>}
-              >
-                {query ? t("picker.emptyHint") : t("picker.noLocalHint")}
-              </EmptyState>
-            </div>
-          );
-        }
         return (
           <>
             <PickerCount n={rows.length} />
-            <ul className="py-2">
+            {!rows.length && (
+              <div className="p-6">
+                <EmptyState
+                  icon={FolderSearch}
+                  title={query ? t("picker.empty") : t("picker.noLocal")}
+                  action={!query && <Button to="/settings/folders">{t("picker.addFolder")}</Button>}
+                >
+                  {query ? t("picker.emptyHint") : t("picker.noLocalHint")}
+                </EmptyState>
+              </div>
+            )}
+            <ul className={rows.length ? "py-2" : "hidden"}>
               {rows.map((file) => (
                 <Row
                   key={file.path}

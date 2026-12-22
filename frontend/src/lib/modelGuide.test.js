@@ -160,6 +160,9 @@ test("motores: lo que ya se sabe de uno manda sobre la nota del backend", () => 
     ["ollama", "fail", null, false],
   ]);
   assert.equal(engineRows(list, model, { llamacpp: null })[0].quant, "IQ1_S");
+  // La versión de Ollama es fija: no se enseña la que supuso el backend.
+  const slow = engineRows(list, model, { ollama: { status: "partial", quant: null } }).find((r) => r.id === "ollama");
+  assert.deepEqual([slow.status, slow.quant], ["partial", null]);
 });
 
 test("alternativas: fluidas y parecidas", () => {

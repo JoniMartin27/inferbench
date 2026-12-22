@@ -1,6 +1,7 @@
 // Con qué motores se puede usar este modelo aquí y, si no se puede, por qué.
 import { QuantName, Verdict } from "../../components/domain.jsx";
 import { useI18n } from "../../i18n/index.jsx";
+import { canRunStatus } from "../../lib/domain.js";
 import { measureLink } from "../../lib/modelGuide.js";
 import { Button, Card, Meta, Mono, QueryState, Section } from "../../ui/index.js";
 
@@ -12,7 +13,7 @@ function EngineRow({ row, model }) {
     <li className="flex flex-wrap items-center gap-x-6 gap-y-3 border-b border-line px-5 py-4 last:border-0">
       <div className="min-w-0 flex-1 basis-72">
         <h3 className="font-semibold">{name}</h3>
-        {quant && (
+        {(quant || (id === "ollama" && canRunStatus(status))) && (
           <Meta className="text-sm">
             {/* Ollama trae el modelo en la versión de su etiqueta: la que se calcule da igual. */}
             {id === "ollama" ? <Mono>{model.ollama_tag}</Mono> : <QuantName quant={quant} />}

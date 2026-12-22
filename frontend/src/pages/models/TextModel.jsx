@@ -45,15 +45,18 @@ export function TextModel({ model, frame }) {
   const row = catalog.data?.find((r) => r.model.id === model.id);
   const { pending, error, retry, versions, plan } = usePlan(model);
   const enginesQuery = useModelEngines(model.id);
+  const ollamaCatalog = useCatalog({ engine: "ollama" });
+  const ollama = ollamaCatalog.data?.find((r) => r.model.id === model.id);
   const engines = engineRows(enginesQuery.data, model, {
     llamacpp: plan && { status: plan.status, quant: plan.quant },
-    // Ollama trae una versión fija, parecida a la que supone la lista: si esa no cabe, no cabe.
-    ollama: row?.status === "fail" ? { status: "fail" } : null,
+    // Ollama descarga una versión fija, parecida a la que supone la lista. El backend lo puntúa
+    // con la que haga falta para que quepa, que no es la que se descarga.
+    ollama: ollama && { status: ollama.status, quant: null },
   });
 
   // Sin fichero para llama.cpp se puede medir con otro motor, pero Usar solo carga los suyos.
   const other = plan ? null : engines.find((e) => e.canMeasure);
-  const waiting = pending || (!plan && enginesQuery.isPending);
+  const waiting = pending || (!plan && (enginesQuery.isPending || ollamaCatalog.isPending));
   const why = t(row?.status === "fail" ? "models.page.blockedSize" : "models.page.blockedFile");
   const measureTo = plan
     ? measureLink({
@@ -93,7 +96,7 @@ export function TextModel({ model, frame }) {
       <VerdictSection model={model} row={row} query={catalog} plan={plan} />
       <PlanSection model={model} plan={plan} pending={pending} error={error} onRetry={retry} other={other} />
       <VersionsSection model={model} query={versions} recommended={plan?.config.engine === "llamacpp" ? plan.quant : null} />
-      <EnginesSection model={model} query={pending ? { isPending: true } : enginesQuery} rows={engines} />
+      <EnginesSection model={model} query={pending || ollamaCatalog.isPending ? { isPending: true } : enginesQuery} rows={engines} />
       <RunsSection model={model} />
       <FactsSection model={model} />
     </Page>

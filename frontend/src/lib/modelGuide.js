@@ -153,21 +153,22 @@ export function lossByQuant(results, model) {
 /*
   problem: por qué no se puede (o qué falta): "notPublished" | "tooBig" | "notInstalled" | null.
   canMeasure: se puede mandar a Medir ya. llama.cpp se instala solo al medir.
-  known: { motor: { status, quant } } calculado aparte. El backend puntúa cada motor con la versión
+  known: { motor: { status, quant } } calculado aparte (quant null: no se elige). El backend puntúa cada motor con la versión
   más comprimida que haga falta para que quepa, y eso contradiría al resto de la ficha.
 */
 export function engineRows(list, model, known = {}) {
   return (list ?? [])
     .filter((e) => ENGINES[e.engine_id] && ENGINES[e.engine_id].group !== "cloud" && !ENGINES[e.engine_id].image)
     .map((e) => {
-      const status = realStatus(known[e.engine_id]?.status ?? e.status, model, e.engine_id);
+      const fixed = known[e.engine_id];
+      const status = realStatus(fixed?.status ?? e.status, model, e.engine_id);
       const runs = canRunStatus(status);
       const installed = e.runtime_ready || e.engine_id === "llamacpp";
       return {
         id: e.engine_id,
         name: e.engine_name,
         status,
-        quant: runs ? known[e.engine_id]?.quant ?? e.best_quant : null,
+        quant: runs ? (fixed ? fixed.quant : e.best_quant) : null,
         installed,
         problem: status === "nofile" ? "notPublished" : !runs ? "tooBig" : !installed ? "notInstalled" : null,
         canMeasure: runs && installed,

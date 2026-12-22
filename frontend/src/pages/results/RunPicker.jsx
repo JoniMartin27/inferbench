@@ -21,23 +21,17 @@ function List({ history, exclude, query, onPick }) {
     (r) => r.status !== "running" && !exclude.includes(r.id) && (isPending || summaries[r.id]?.answered > 0),
   );
   const rows = filterRuns(candidates, { ...EMPTY_FILTERS, q: query }, { model: modelName });
-  const count = (
-    <p role="status" className="sr-only">
-      {t("results.compare.pickerCount", { n: rows.length })}
-    </p>
-  );
-  if (!rows.length) {
-    return (
-      <div className="p-6">
-        {count}
-        <EmptyState icon={SearchX} title={t(candidates.length ? "results.filter.none" : "results.compare.pickerNone")} />
-      </div>
-    );
-  }
   return (
     <>
-      {count}
-      <ul className="py-2">
+      <p role="status" className="sr-only">
+        {t("results.compare.pickerCount", { n: rows.length })}
+      </p>
+      {!rows.length && (
+        <div className="p-6">
+          <EmptyState icon={SearchX} title={t(candidates.length ? "results.filter.none" : "results.compare.pickerNone")} />
+        </div>
+      )}
+      <ul className={rows.length ? "py-2" : "hidden"}>
         {rows.map((run) => (
           <li key={run.id}>
             <button

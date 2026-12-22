@@ -196,6 +196,7 @@ test("una medida a 0 es que no se pudo tomar: no baja la media", () => {
   const mean = summarize([result("a", "chat", 86, 0), result("a", "code", 0, 100)]);
   assert.equal(mean.tps, 86);
   assert.equal(mean.quality, 50);
+  assert.equal(summarize([result("a", "chat", 0, 50)]).tps, null);
 });
 
 test("motivos para no poder empezar", () => {

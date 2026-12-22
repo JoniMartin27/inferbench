@@ -53,7 +53,7 @@ function SpeedSentence({ summary }) {
   const words = wordsPerSecond(tps);
   return (
     <>
-      {t(`measure.done.speed.${speedLevel(tps)}`, { words: formatNumber(words, lang, words < 10 ? 1 : 0) })}{" "}
+      {t(`measure.done.speed.${speedLevel(tps) ?? "unknown"}`, { words: formatNumber(words, lang, words < 10 ? 1 : 0) })}{" "}
       {quality != null && t("measure.done.score", { score: formatNumber(quality, lang) })}
     </>
   );

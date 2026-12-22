@@ -18,7 +18,7 @@
 //   IB_OUT_DIR  dónde se dejan toma.mp4 y escaleta.txt (C:/tmp/ib-rec)
 //   IB_LANG     "en" o "es"                          (en)
 //   IB_THEME    "light" o "dark"                     (light)
-//   IB_DRY=1    ensayo: recorre lo que no usa la GPU y no mide nada
+//   IB_DRY=1    ensayo: recorre lo que no usa la GPU, no mide nada y deja su vídeo en ensayo/
 import { execFile, execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -30,10 +30,11 @@ import { translate } from "../frontend/src/i18n/translate.js";
 const { chromium } = createRequire(join(process.cwd(), "x.js"))("playwright");
 
 const FE = process.env.IB_FE || "http://localhost:5180";
-const OUT = process.env.IB_OUT_DIR || "C:/tmp/ib-rec";
 const LANG = process.env.IB_LANG || "en";
 const THEME = process.env.IB_THEME || "light";
 const DRY = process.env.IB_DRY === "1";
+// El ensayo va aparte: con el mismo nombre, taparía una toma buena.
+const OUT = join(process.env.IB_OUT_DIR || "C:/tmp/ib-rec", DRY ? "ensayo" : "");
 const SIZE = { width: 1120, height: 700 };
 const FPS = 12; // capturas por segundo; el GIF va a 10
 
@@ -47,7 +48,8 @@ const startsWith = (text) => new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, 
 // --- Antes de grabar --------------------------------------------------------------------------
 
 // Dos modelos en la misma gráfica falsean las dos medidas, y el otro puede ser de alguien.
-const ENGINES = /llama-server|sd-server|llama-perplexity|ollama.*runner|ollama_llama/i;
+// Los motores de Docker no salen aquí con su nombre: hay que mirarlos a mano.
+const ENGINES = /llama-server|sd-server|llama-perplexity|ollama(_llama_server)?(\.exe)?\s*$/i;
 const enginesOnGpu = (apps) => apps.split("\n").filter((l) => ENGINES.test(l));
 const QUERY = ["--query-compute-apps=pid,process_name", "--format=csv,noheader"];
 
@@ -69,17 +71,39 @@ async function warnIfBusy() {
 
 // Mientras se mide solo puede haber un motor, el nuestro. Si entra otro, la toma no vale.
 function watchGpu() {
-  let intruders = null;
+  let problem = null;
   const timer = setInterval(() => {
-    execFile("nvidia-smi", QUERY, { encoding: "utf8" }, (_, out = "") => {
+    execFile("nvidia-smi", QUERY, { encoding: "utf8" }, (error, out = "") => {
       const found = enginesOnGpu(out);
-      if (found.length > 1) intruders = found;
+      if (error) problem = `No se ha podido vigilar la GPU: ${error.message}`;
+      else if (found.length > 1) problem = `Otro motor ha usado la GPU durante la medición:\n${found.join("\n")}`;
     });
   }, 2000);
   return () => {
     clearInterval(timer);
-    if (intruders) throw new Error(`Otro motor ha usado la GPU durante la medición. Repite la toma:\n${intruders.join("\n")}`);
+    if (problem) throw new Error(`${problem}\nRepite la toma.`);
   };
+}
+
+// Deja la GPU como estaba, también si la toma se corta a mitad de una medición: la comparación
+// corre en el backend y seguiría sola con la versión siguiente. Va por Node y no por la página,
+// que puede estar cerrada.
+async function releaseGpu(sweepId) {
+  const call = async (method, path) => {
+    const response = await fetch(new URL(path, FE), { method });
+    if (!response.ok) throw new Error(`${method} ${path}: ${response.status} ${await response.text()}`);
+    return response.json();
+  };
+  if (sweepId) {
+    await call("POST", `/api/benchmark/sweep/${sweepId}/stop`);
+    const limit = Date.now() + 60_000;
+    while (!(await call("GET", `/api/benchmark/sweep/${sweepId}`)).completed) {
+      if (Date.now() > limit) throw new Error("La comparación sigue en marcha un minuto después de pararla.");
+      await sleep(500);
+    }
+  }
+  await call("POST", "/api/serve/unload");
+  await call("POST", "/api/engines/llamacpp/stop");
 }
 
 // --- Cámara -----------------------------------------------------------------------------------
@@ -113,6 +137,13 @@ async function openCamera(page) {
     roll(name) {
       const scene = { name, shots: [], from: Date.now(), done: false };
       rolling = { scene, loop: shoot(scene) };
+      rolling.loop.catch(() => {}); // si falla, lo cuenta cut(); aquí solo tumbaría Node
+    },
+    // Si la toma se corta con la cámara en marcha, que lo que se vea sea el motivo.
+    async abort() {
+      if (!rolling) return;
+      rolling.scene.done = true;
+      await rolling.loop.catch(() => {});
     },
     async cut() {
       const { scene, loop } = rolling;
@@ -294,7 +325,8 @@ async function tour(page, camera) {
   await top();
   // Se sigue con la versión que recomienda la app, no con una decidida de antemano.
   const best = main.getByRole("row").filter({ hasText: t("measure.versions.best") });
-  const row = (await best.count()) ? await best.first().innerText() : VERSIONS[1];
+  if (!(await best.count())) throw new Error("La app no recomienda ninguna versión: la historia no se sostiene.");
+  const row = await best.first().innerText();
   const winner = VERSIONS.find((q) => row.includes(q));
   console.log(`  la app recomienda ${winner}`);
   camera.roll("3 · Conclusión");
@@ -361,17 +393,33 @@ async function tour(page, camera) {
 // --- Principal --------------------------------------------------------------------------------
 
 mkdirSync(OUT, { recursive: true });
+// Lo de la vez anterior se quita ya: si esta falla, no puede pasar por la nueva.
+for (const file of ["toma.mp4", "escaleta.txt", "frames.txt", "fallo.png"]) rmSync(join(OUT, file), { force: true });
 if (!DRY) {
   assertGpuFree();
   await warnIfBusy();
 }
 const browser = await chromium.launch({ channel: "chrome", args: ["--force-color-profile=srgb"] });
 const problems = [];
+let sweepId = null;
+const release = async () => {
+  if (DRY) return;
+  try {
+    await releaseGpu(sweepId);
+  } catch (e) {
+    console.error(`La GPU puede haber quedado ocupada. Compruébalo a mano: ${e.message}`);
+    process.exitCode = 1;
+  }
+};
+process.once("SIGINT", () => release().finally(() => process.exit(130)));
 try {
   const context = await browser.newContext({ viewport: SIZE, deviceScaleFactor: 1, colorScheme: THEME, locale: LANG });
   const page = await context.newPage();
   page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
   page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
+  page.on("response", async (r) => {
+    if (r.request().method() === "POST" && new URL(r.url()).pathname === "/api/benchmark/sweep" && r.ok()) sweepId = (await r.json()).sweep_id;
+  });
   await page.addInitScript((lang) => localStorage.setItem("inferbench:lang", lang), LANG);
   await page.addInitScript(drawPointer);
   await page.goto(FE);
@@ -379,14 +427,14 @@ try {
   try {
     await tour(page, camera);
   } catch (e) {
-    await page.screenshot({ path: join(OUT, "fallo.png") });
+    await camera.abort();
+    await page.screenshot({ path: join(OUT, "fallo.png") }).catch(() => {});
     throw e;
-  } finally {
-    // El modelo cargado en la escena 5 no se queda ocupando la gráfica.
-    if (!DRY) await page.evaluate(() => fetch("/api/serve/unload", { method: "POST" })).catch(() => {});
   }
   camera.save();
+  if (DRY) console.log("Era un ensayo (IB_DRY=1): no hay ninguna medición.");
 } finally {
+  await release();
   await browser.close();
 }
 if (problems.length) {

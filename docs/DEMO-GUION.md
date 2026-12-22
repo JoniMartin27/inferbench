@@ -44,14 +44,16 @@ versión que ha recomendado la app, y en su página «Use this model».
 
 ## Antes de grabar
 
-1. **La gráfica, sin ningún otro motor.** El grabador lo comprueba al empezar, y si entra otro durante
-   la medición anula la toma.
+1. **La gráfica, sin ningún otro motor.** El grabador lo comprueba al empezar con llama.cpp, Ollama y
+   el motor de imagen, y si entra otro durante la medición anula la toma. Los de Docker (vLLM, SGLang y
+   TGI) hay que mirarlos a mano con `docker ps`.
 2. **El equipo, tranquilo.** Con la CPU al 100 % por otro programa, la misma versión de este modelo
    bajó de 139 a 77 tok/s entre dos tomas. El grabador avisa si la CPU pasa del 40 %.
 3. **Modelos ya descargados:** `Llama-3.2-1B-Instruct` en `Q6_K` y `Q4_K_M`. Si falta uno, el grabador
    se para antes de medir: la escena sería una descarga.
-4. **Base de datos nueva**, para no enseñar ni tocar el historial de nadie. Con ella, Inicio sale como
-   lo ve quien acaba de instalar la app.
+4. **Base de datos nueva**, para no enseñar ni tocar el historial de nadie. Con ella, Inicio sale
+   sin pruebas anteriores. El primer paso, «Choose a model», aparece hecho porque los modelos ya están
+   en el disco.
 
 `INFERBENCH_DB_PATH` solo aísla la base de datos. Las descargas, las claves y las medidas de pérdida
 por compresión van a la carpeta real de InferBench: no se graban aquí.
@@ -62,7 +64,7 @@ El 7777 puede tenerlo la app instalada, así que todo va por otros puertos. Cada
 ventana de PowerShell y desde la raíz del repo:
 
 ```powershell
-cd backend; $env:INFERBENCH_DB_PATH = "$env:TEMP\demo.sqlite"; .venv\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 7790
+cd backend; $env:INFERBENCH_DB_PATH = "$env:TEMP\demo-$(Get-Date -Format yyyyMMdd-HHmmss).sqlite"; .venv\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 7790
 ```
 
 ```powershell
@@ -70,11 +72,18 @@ cd frontend; $env:INFERBENCH_PORT = "7790"; $env:VITE_PORT = "5180"; npx vite --
 ```
 
 El grabador se lanza desde una carpeta que tenga Playwright instalado (`npm i playwright`; no hace
-falta descargar sus navegadores, usa Chrome). Con `$env:IB_DRY = "1"` ensaya el recorrido hasta antes
-de medir, sin usar la gráfica.
+falta descargar sus navegadores, usa Chrome). La toma queda en
+`C:\tmp\ib-rec\toma.mp4`, y al terminar o al fallar se paran la medición y el motor.
 
 ```powershell
 cd C:\tmp\pw-runner; node C:\ruta\a\inferbench\scripts\record-demo.mjs
+```
+
+Para ensayar el recorrido hasta antes de medir, sin usar la gráfica. Deja su vídeo en
+`C:\tmp\ib-rec\ensayo`:
+
+```powershell
+$env:IB_DRY = "1"; node C:\ruta\a\inferbench\scripts\record-demo.mjs; Remove-Item Env:IB_DRY
 ```
 
 Y el GIF, desde Git Bash en la raíz del repo:
@@ -114,14 +123,15 @@ la app instalada. Por eso la última escena no llega a enseñarla.
 
 Medido durante la grabación: `Q6_K`, 180 tok/s y 87/100; `Q4_K_M`, 205 tok/s y 70/100. **La CPU estaba
 al 100 % por otros programas**, así que las velocidades son bajas para este equipo y la app no ve
-diferencia clara entre las dos. Con el equipo libre merece la pena repetirla.
+diferencia clara de velocidad: la conclusión llama más rápida a `Q4_K_M` y la comparación dice que la
+diferencia es menor que el margen. Con el equipo libre merece la pena repetirla.
 
 ## Comprobar el resultado
 
 Mirar fotogramas de las cinco escenas, no solo que el fichero exista:
 
 - [ ] Dura menos de 60 s y pesa menos de 5 MB.
-- [ ] Nada a medio cargar, ningún aviso ni error, ningún texto en otro idioma.
+- [ ] Ninguna pantalla a medio cargar que dé tiempo a leer, ningún aviso ni error, ningún texto en otro idioma.
 - [ ] Las cifras de la conclusión, de la comparación y de la ficha de la prueba son las mismas.
 - [ ] La versión que se usa al final es la que ha recomendado la app.
 - [ ] El texto se lee a 800 px de ancho.

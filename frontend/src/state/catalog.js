@@ -1,16 +1,16 @@
-// Lecturas propias de Modelos, montadas sobre las comunes.
+// El catálogo con el veredicto que se enseña en toda la app (Inicio, Modelos y el selector).
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api } from "../../api/client.js";
-import { DEFAULT_COMPAT } from "../../lib/domain.js";
-import { catalogRows, mergeExperts } from "../../lib/catalog.js";
-import { keys, useCompat } from "../../state/queries.js";
+import { api } from "../api/client.js";
+import { DEFAULT_COMPAT } from "../lib/domain.js";
+import { catalogRows, mergeExperts } from "../lib/catalog.js";
+import { keys, useCompat } from "./queries.js";
 
 // Cualquier número mayor que las capas del modelo significa «todos los expertos».
 const ALL_EXPERTS = 1000;
 
 /*
-  El catálogo con su veredicto. Se piden dos listados porque InferBench reparte solo los
+  Se piden dos listados porque InferBench reparte solo los
   expertos de un MoE con la RAM, y el cálculo por defecto del backend no lo tiene en cuenta.
 */
 export function useCatalog({ engine = "llamacpp", quant, kvCache, contextLen, experts = true } = {}) {

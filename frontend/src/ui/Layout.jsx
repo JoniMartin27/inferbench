@@ -10,7 +10,8 @@ import { cx } from "./cx.js";
 
 /*
   title   → h1 y título de la ventana. lead → una frase: qué se consigue aquí.
-  actions → como mucho una principal y una secundaria. back → { to, label }.
+  actions → como mucho una principal y una secundaria. back → { to, label }: devuelve
+  la lista al punto en que se dejó.
   tabs    → [{ to, label, end? }]: subpáginas, cada una con su dirección.
 */
 export function Page({ title, lead, actions, back, tabs, children }) {
@@ -30,14 +31,14 @@ export function Page({ title, lead, actions, back, tabs, children }) {
     <div className="mx-auto flex w-full max-w-page flex-col gap-8 px-6 py-8 lg:px-10">
       <header className="flex flex-col gap-5">
         {back && (
-          <TextLink to={back.to} className="flex w-fit items-center gap-1.5 text-sm">
+          <TextLink to={back.to} state={{ restoreScroll: true }} className="flex w-fit items-center gap-1.5 text-sm">
             <ArrowLeft size={16} aria-hidden />
             {back.label}
           </TextLink>
         )}
         <div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-4">
           <div className="min-w-0 max-w-prose">
-            <h1 ref={heading} tabIndex={-1}className="text-3xl font-semibold tracking-tight">
+            <h1 ref={heading} tabIndex={-1} className="text-3xl font-semibold tracking-tight">
               {title}
             </h1>
             {lead && <p className="mt-2 text-lg text-muted">{lead}</p>}
@@ -111,8 +112,10 @@ export function Disclosure({ title, summary, defaultOpen = false, open, onOpenCh
           className="shrink-0 text-muted transition-transform group-data-[state=open]:rotate-90"
           aria-hidden
         />
-        <span>{title}</span>
-        {summary && <span className="truncate font-normal text-muted">{summary}</span>}
+        <span className="flex min-w-0 flex-col sm:flex-row sm:gap-2">
+          <span className="sm:shrink-0">{title}</span>
+          {summary && <span className="font-normal text-muted sm:truncate">{summary}</span>}
+        </span>
       </Collapsible.Trigger>
       <Collapsible.Content className="pb-2 pl-[26px] pt-3">{children}</Collapsible.Content>
     </Collapsible.Root>

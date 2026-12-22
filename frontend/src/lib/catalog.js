@@ -3,8 +3,8 @@ import {
   DEFAULT_COMPAT,
   ENGINES,
   RECOMMENDED_QUANT,
-  canRunStatus,
   isImageModel,
+  isUsableStatus,
   modelAvailableOn,
   modelUses,
   verdictRank,
@@ -142,7 +142,7 @@ export function matchesQuery(model, query, useLabel = (u) => u) {
   return words(query).every((w) => text.includes(w));
 }
 
-const works = (row) => row.image || canRunStatus(row.status);
+const works = (row) => row.image || isUsableStatus(row.status);
 const bySize = (a, b) => b.model.params_b - a.model.params_b;
 const COMPARE = {
   recommended: (a, b) => verdictRank(a.status) - verdictRank(b.status) || bySize(a, b),

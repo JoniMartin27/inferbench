@@ -10,7 +10,7 @@ import { PlanSection } from "./PlanSection.jsx";
 import { RunsSection } from "./RunsSection.jsx";
 import { VerdictSection } from "./VerdictSection.jsx";
 import { VersionsSection } from "./VersionsSection.jsx";
-import { useBestConfigs, useCatalog } from "./catalogQueries.js";
+import { useBestConfigs, useCatalog } from "../../state/catalog.js";
 
 function usePlan(model) {
   const safe = useBestConfigs();

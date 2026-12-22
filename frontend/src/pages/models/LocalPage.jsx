@@ -28,13 +28,17 @@ import {
 import { ModelsFrame } from "./ModelsFrame.jsx";
 import { useNarrow } from "./useNarrow.js";
 
+// Lo que distingue una carpeta de otra es el final; la ruta entera va en «Copiar ruta».
+const shortFolder = (dir) => {
+  const parts = String(dir ?? "").split(/[\\/]/).filter(Boolean);
+  return parts.length > 2 ? `…\\${parts.slice(-2).join("\\")}` : dir;
+};
+
 function FilesTable({ files, models }) {
   const { t, lang } = useI18n();
   const narrow = useNarrow();
   return (
     <DataTable
-      // Si no, los textos solo para lector de pantalla ensanchan la página entera.
-      className="relative"
       caption={t("models.local.table")}
       rows={files}
       rowKey={(f) => f.path}
@@ -53,7 +57,9 @@ function FilesTable({ files, models }) {
                 <span className="block break-words font-semibold">
                   {known ? <TextLink to={`/models/m/${encodeURIComponent(known.id)}`}>{f.filename}</TextLink> : f.filename}
                 </span>
-                <span className="block break-all text-sm text-muted">{f.dir}</span>
+                <span className="block break-words text-sm text-muted" title={f.dir}>
+                  {shortFolder(f.dir)}
+                </span>
                 {narrow && (
                   <Meta className="text-sm">
                     <QuantName quant={f.quant} />
@@ -78,7 +84,7 @@ function FilesTable({ files, models }) {
           key: "quant",
           header: t("models.versions.version"),
           term: "quant",
-          className: "whitespace-nowrap",
+          className: "min-w-56",
           sort: (f) => quantBits(f.quant),
           descFirst: true,
           render: (f) => <QuantName quant={f.quant} />,

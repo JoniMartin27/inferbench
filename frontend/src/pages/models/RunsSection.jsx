@@ -26,7 +26,6 @@ function RunsTable({ runs }) {
   return (
     <>
       <DataTable
-        className="relative"
         caption={t("models.runs.table")}
         rows={shown}
         rowKey={(r) => r.id}

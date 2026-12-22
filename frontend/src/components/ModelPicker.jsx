@@ -2,16 +2,10 @@
 import { useMemo, useState } from "react";
 import { FolderSearch, SearchX } from "lucide-react";
 import { useI18n } from "../i18n/index.jsx";
-import {
-  DEFAULT_COMPAT,
-  VERDICTS,
-  canRunStatus,
-  isImageModel,
-  modelAvailableOn,
-  verdictRank,
-} from "../lib/domain.js";
+import { isImageModel, isUsableStatus, modelAvailableOn, verdictRank } from "../lib/domain.js";
 import { formatGb, formatParams } from "../lib/format.js";
-import { useCompat, useLocalModels, useRecommendations } from "../state/queries.js";
+import { useCatalog } from "../state/catalog.js";
+import { useLocalModels, useRecommendations } from "../state/queries.js";
 import { Button, Dialog, EmptyState, Loading, Meta, QueryState, SearchInput, Segmented } from "../ui/index.js";
 import { ModelUses, QuantName, Verdict } from "./domain.jsx";
 
@@ -50,7 +44,7 @@ function Group({ title, children }) {
 
 function CatalogList({ engine, kind, query, onPick }) {
   const { t, lang } = useI18n();
-  const compat = useCompat({ engine, ...DEFAULT_COMPAT });
+  const compat = useCatalog({ engine });
   const { data: recommended, isPending: ranking } = useRecommendations();
   const [showAll, setShowAll] = useState(false);
 
@@ -62,7 +56,7 @@ function CatalogList({ engine, kind, query, onPick }) {
         (isImageModel(model) || modelAvailableOn(model, engine)) &&
         matches(query, model.name, model.id, model.family, model.tags.join(" ")),
     );
-    const runs = (r) => isImageModel(r.model) || canRunStatus(r.status);
+    const runs = (r) => isImageModel(r.model) || isUsableStatus(r.status);
     const visible = showAll ? all : all.filter(runs);
     visible.sort(
       (a, b) => verdictRank(a.status) - verdictRank(b.status) || b.model.params_b - a.model.params_b,
@@ -74,9 +68,9 @@ function CatalogList({ engine, kind, query, onPick }) {
   const top =
     query || kind === "image"
       ? []
-      : (recommended ?? []).map((r) => byId.get(r.model.id)).filter((r) => VERDICTS[r?.status]?.tone === "ok").slice(0, 5);
+      : (recommended ?? []).map((r) => byId.get(r.model.id)).filter((r) => r?.status === "ok").slice(0, 5);
 
-  const row = ({ model, status, estimated_total_gb: total }) => (
+  const row = ({ model, status, totalGb: total }) => (
     <Row
       key={model.id}
       title={model.name}

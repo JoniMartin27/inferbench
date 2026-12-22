@@ -22,7 +22,7 @@ import { CalcOptions } from "./CalcOptions.jsx";
 import { ModelList } from "./ModelList.jsx";
 import { ModelsFrame } from "./ModelsFrame.jsx";
 import { Recommended } from "./Recommended.jsx";
-import { useCatalog } from "./catalogQueries.js";
+import { useCatalog } from "../../state/catalog.js";
 
 // hidden: cuántos no funcionan aquí; sin definir mientras se calcula.
 function Filters({ filters, onChange, families, hidden }) {

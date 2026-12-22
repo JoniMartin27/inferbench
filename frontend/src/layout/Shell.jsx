@@ -1,6 +1,6 @@
 // Armazón: navegación a la izquierda, página en el centro y lo que está en marcha abajo.
 import { Component, Suspense, useEffect, useRef, useState } from "react";
-import { Outlet, useLocation } from "react-router";
+import { Outlet, useLocation, useNavigationType } from "react-router";
 import { Dialog as RxDialog } from "radix-ui";
 import { Menu, Power, X } from "lucide-react";
 import { useT } from "../i18n/index.jsx";
@@ -139,12 +139,21 @@ function CurrentPage() {
 
 export function Shell() {
   const t = useT();
-  const { pathname } = useLocation();
+  const { pathname, search, state } = useLocation();
   const { status, epoch } = useConnection();
   const main = useRef(null);
+  const back = useNavigationType() === "POP" || !!state?.restoreScroll;
+  const address = pathname + search;
+  const current = useRef(address);
+  current.current = address;
+  const positions = useRef(new Map());
 
+  // Una página nueva empieza arriba; al volver a una lista, se sigue donde se dejó.
   useEffect(() => {
-    main.current?.scrollTo(0, 0);
+    const top = back ? positions.current.get(current.current) ?? 0 : 0;
+    main.current?.scrollTo(0, top);
+    const id = requestAnimationFrame(() => main.current?.scrollTo(0, top)); // ya con su contenido
+    return () => cancelAnimationFrame(id);
   }, [pathname]);
 
   return (
@@ -171,7 +180,12 @@ export function Shell() {
             {t("shell.connecting.offlineBody")}
           </div>
         )}
-        <main ref={main} tabIndex={-1} className="relative min-h-0 flex-1 overflow-y-auto">
+        <main
+          ref={main}
+          tabIndex={-1}
+          onScroll={(e) => positions.current.set(current.current, e.currentTarget.scrollTop)}
+          className="relative min-h-0 flex-1 overflow-y-auto"
+        >
           <ErrorBoundary key={pathname}>
             <Suspense fallback={<Loading className="px-10" />}>
               <CurrentPage />

@@ -13,6 +13,7 @@ import {
   resolveForm,
   usesLocalFile,
 } from "../../lib/measureForm.js";
+import { fixExpertVersions } from "../../lib/modelGuide.js";
 import { useBenchmark } from "../../state/benchmark.jsx";
 import { useDraft } from "../../state/prefs.jsx";
 import { useQuality } from "../../state/quality.jsx";
@@ -66,7 +67,11 @@ export function useMeasureForm() {
   const quantsQuery = useStableQuants({ engine: form.engine, modelId, kvCache, contextLen });
   const optimize = useOptimize(form.engine, modelId);
   const optimal = optimize.data?.config.feasible ? optimize.data.config.quant : null;
-  const quants = versioned ? quantsQuery.data : undefined;
+  const best = optimize.data?.config;
+  const quants = useMemo(
+    () => (versioned && quantsQuery.data ? fixExpertVersions(quantsQuery.data, best) : undefined),
+    [versioned, quantsQuery.data, best],
+  );
   const checking = versioned && ((!quants && quantsQuery.isPending) || optimize.isPending);
 
   const resolved = useMemo(

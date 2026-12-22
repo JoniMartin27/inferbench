@@ -13,6 +13,7 @@ import {
 import { useI18n, useT } from "../i18n/index.jsx";
 import {
   DAMAGE_TONE,
+  ENGINES,
   PROMPTS,
   RECOMMENDED_QUANT,
   RUN_STATUS_TONE,
@@ -25,7 +26,7 @@ import {
   verdictOf,
 } from "../lib/domain.js";
 import { NO_DATA, formatNumber } from "../lib/format.js";
-import { useEngines, useModels } from "../state/queries.js";
+import { useModels } from "../state/queries.js";
 import { Badge, Meta, Mono, cx } from "../ui/index.js";
 
 const VERDICT_ICONS = {
@@ -151,7 +152,5 @@ export function useModelName() {
   return (id) => data?.find((m) => m.id === id)?.name ?? id ?? NO_DATA;
 }
 
-export function useEngineName() {
-  const { data } = useEngines();
-  return (id) => data?.find((e) => e.meta.id === id)?.meta.name ?? id ?? NO_DATA;
-}
+const engineName = (id) => ENGINES[id]?.name ?? id ?? NO_DATA;
+export const useEngineName = () => engineName;

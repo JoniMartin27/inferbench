@@ -153,7 +153,8 @@ function useBenchmarkController() {
           }
           run.attempts = 0;
           setReconnecting(false);
-          setEvents((arr) => [...arr.slice(-MAX_EVENTS), evt]);
+          // Llega uno por cada palabra: llenarían el registro y echarían lo que importa.
+          if (evt.type !== "tokens") setEvents((arr) => [...arr.slice(-MAX_EVENTS), evt]);
           setProgress((p) => reduceProgress(p, evt));
           const real = fallbackQuant(evt);
           if (real && real !== run.quant) {

@@ -30,8 +30,8 @@ export const es = {
     sort: "Ordenar por",
     any: "Todas las opciones",
     onlyMine: "Solo los que funcionan en mi equipo",
-    hidden: "{n|modelo escondido|modelos escondidos}: no caben o no están publicados para este motor.",
-    included: "Se incluyen {n} que no caben o no están publicados para este motor.",
+    hidden: "{n|modelo escondido|modelos escondidos}: no caben, irían demasiado lentos o no están publicados para este motor.",
+    included: "Se incluyen {n} que no caben, irían demasiado lentos o no están publicados para este motor.",
     noneHidden: "No hay ninguno escondido.",
   },
   sort: {
@@ -302,8 +302,8 @@ export const en = {
     sort: "Sort by",
     any: "All options",
     onlyMine: "Only the ones that run on my computer",
-    hidden: "{n|model hidden|models hidden}: too big, or not published for this engine.",
-    included: "Including {n} that are too big or not published for this engine.",
+    hidden: "{n|model hidden|models hidden}: too big, too slow, or not published for this engine.",
+    included: "Including {n} that are too big, too slow, or not published for this engine.",
     noneHidden: "None are hidden.",
   },
   sort: {

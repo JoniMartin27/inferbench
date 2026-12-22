@@ -1,11 +1,11 @@
 // Las cuentas de Inicio: hasta dónde llega el equipo, qué recomendarle y qué le falta por hacer.
-import { VERDICTS, isImageModel, verdictRank } from "./domain.js";
+import { isImageModel, isUsableStatus, verdictRank } from "./domain.js";
 
 // Mayor modelo de texto que va fluido (en miles de millones de parámetros), o null.
-// `rows` es /api/models/compat/all calculado con DEFAULT_COMPAT.
+// `rows`: lo que da useCatalog().
 export function largestFluid(rows) {
   const sizes = (rows ?? [])
-    .filter((r) => !isImageModel(r.model) && VERDICTS[r.status]?.tone === "ok")
+    .filter((r) => !isImageModel(r.model) && r.status === "ok")
     .map((r) => r.model.params_b);
   return sizes.length ? Math.max(...sizes) : null;
 }
@@ -17,15 +17,12 @@ export function largestFluid(rows) {
 */
 export function pickRecommended(recommendations, rows, count = 4) {
   const status = new Map((rows ?? []).map((r) => [r.model.id, r.status]));
-  const all = (recommendations ?? [])
+  return (recommendations ?? [])
     .filter((r) => !isImageModel(r.model))
     .map((r) => ({ model: r.model, status: status.get(r.model.id) }))
-    .filter((r) => VERDICTS[r.status]?.runs);
-  const fluid = all.filter((r) => VERDICTS[r.status].tone === "ok");
-  const rest = all
-    .filter((r) => VERDICTS[r.status].tone !== "ok")
-    .sort((a, b) => verdictRank(a.status) - verdictRank(b.status));
-  return [...fluid, ...rest].slice(0, count);
+    .filter((r) => isUsableStatus(r.status))
+    .sort((a, b) => verdictRank(a.status) - verdictRank(b.status))
+    .slice(0, count);
 }
 
 /*

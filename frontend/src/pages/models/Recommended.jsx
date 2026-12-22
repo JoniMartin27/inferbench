@@ -6,7 +6,7 @@ import { modelUses } from "../../lib/domain.js";
 import { formatGb, formatParams, formatPercent } from "../../lib/format.js";
 import { Callout, Card, QueryState, Section, Switch, Term } from "../../ui/index.js";
 import { ModelRow } from "./ModelList.jsx";
-import { useBestConfigs } from "./catalogQueries.js";
+import { useBestConfigs } from "../../state/catalog.js";
 
 function MeasuredLoss({ damage }) {
   const { t, lang } = useI18n();

@@ -26,7 +26,7 @@ function classes({ variant, size, inactive, className }) {
 
 /*
   to      → enlace interno. href → enlace externo (se abre en el navegador).
-  loading → deshabilitado y con indicador, sin cambiar de tamaño.
+  loading → no se puede pulsar y lleva indicador, pero conserva el foco.
   blocked → texto que explica por qué no se puede pulsar. El botón sigue recibiendo foco para
             que quien usa teclado o lector de pantalla se entere del motivo. Prefiérelo siempre
             a `disabled`: un botón apagado sin explicación no ayuda a nadie.
@@ -61,7 +61,7 @@ export const Button = forwardRef(function Button({
     </>
   );
 
-  if (to && !blocked) {
+  if (to && !blocked && !loading) {
     return (
       <Link ref={ref} to={to} className={cls} onClick={onClick} {...rest}>
         {content}
@@ -81,11 +81,11 @@ export const Button = forwardRef(function Button({
       ref={ref}
       type={type}
       className={cls}
-      disabled={disabled || loading}
-      aria-disabled={blocked ? true : undefined}
+      disabled={disabled}
+      aria-disabled={blocked || loading ? true : undefined}
       aria-describedby={blocked ? reasonId : undefined}
       aria-busy={loading || undefined}
-      onClick={blocked ? (e) => e.preventDefault() : onClick}
+      onClick={blocked || loading ? (e) => e.preventDefault() : onClick}
       {...rest}
     >
       {content}
@@ -127,7 +127,7 @@ export const IconButton = forwardRef(function IconButton(
 });
 
 // Enlace dentro de un texto.
-export function TextLink({ to, href, children, className }) {
+export function TextLink({ to, href, state, children, className }) {
   const t = useT();
   const cls = cx("font-semibold text-accent-text underline underline-offset-4 hover:no-underline", className);
   if (href) {
@@ -139,7 +139,7 @@ export function TextLink({ to, href, children, className }) {
     );
   }
   return (
-    <Link to={to} className={cls}>
+    <Link to={to} state={state} className={cls}>
       {children}
     </Link>
   );

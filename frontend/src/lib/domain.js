@@ -19,6 +19,8 @@ export function verdictOf(status) {
 }
 
 export const canRunStatus = (status) => VERDICTS[status]?.runs ?? false;
+// Leer el modelo del disco a cada palabra «funciona», pero nadie lo usaría así.
+export const isUsableStatus = (status) => canRunStatus(status) && status !== "disk";
 export const verdictRank = (status) => VERDICTS[status]?.rank ?? 99;
 
 // --- Versiones comprimidas (cuantizaciones) ---------------------------------------------------
@@ -65,16 +67,16 @@ export const isBelowQualityFloor = (quant) => {
 // group: recommended (se instala solo) | external (programa aparte) | docker | cloud
 // source: qué campo del catálogo necesita el modelo para poder usarse en ese motor.
 export const ENGINES = {
-  llamacpp: { group: "recommended", source: "hf_gguf", localFiles: true, sweep: true, kv: true },
-  stablediffusion: { group: "recommended", source: "hf_gguf", image: true, benchmark: false },
-  ollama: { group: "external", source: "ollama_tag" },
-  vllm: { group: "docker", source: "hf_repo", speculative: true },
-  sglang: { group: "docker", source: "hf_repo", speculative: true },
-  tgi: { group: "docker", source: "hf_repo" },
-  openai: { group: "cloud", key: "openai", modelExample: "gpt-4o-mini" },
-  anthropic: { group: "cloud", key: "anthropic", modelExample: "claude-haiku-4-5" },
-  openrouter: { group: "cloud", key: "openrouter", modelExample: "meta-llama/llama-3.3-70b-instruct" },
-  nvidia: { group: "cloud", key: "nvidia", modelExample: "meta/llama-3.1-8b-instruct" },
+  llamacpp: { name: "llama.cpp", group: "recommended", source: "hf_gguf", localFiles: true, sweep: true, kv: true },
+  stablediffusion: { name: "stable-diffusion.cpp", group: "recommended", source: "hf_gguf", image: true, benchmark: false },
+  ollama: { name: "Ollama", group: "external", source: "ollama_tag" },
+  vllm: { name: "vLLM", group: "docker", source: "hf_repo", speculative: true },
+  sglang: { name: "SGLang", group: "docker", source: "hf_repo", speculative: true },
+  tgi: { name: "HF TGI", group: "docker", source: "hf_repo" },
+  openai: { name: "OpenAI", group: "cloud", key: "openai", modelExample: "gpt-4o-mini" },
+  anthropic: { name: "Anthropic", group: "cloud", key: "anthropic", modelExample: "claude-haiku-4-5" },
+  openrouter: { name: "OpenRouter", group: "cloud", key: "openrouter", modelExample: "meta-llama/llama-3.3-70b-instruct" },
+  nvidia: { name: "NVIDIA NIM", group: "cloud", key: "nvidia", modelExample: "meta/llama-3.1-8b-instruct" },
 };
 export const ENGINE_GROUPS = ["recommended", "external", "docker", "cloud"];
 

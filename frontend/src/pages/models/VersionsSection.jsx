@@ -86,8 +86,7 @@ function VersionsTable({ model, rows, recommended }) {
   if (!listed.length) return <Callout>{t("models.versions.none")}</Callout>;
   return (
     <>
-      {/* relative: si no, los textos solo para lector de pantalla ensanchan la página entera. */}
-      <DataTable className="relative" caption={t("models.versions.table")} columns={columns} rows={listed} rowKey={(r) => r.quant} />
+      <DataTable caption={t("models.versions.table")} columns={columns} rows={listed} rowKey={(r) => r.quant} />
       <div className="flex max-w-prose flex-col gap-2 text-sm text-muted">
         <p>{t("models.versions.bits", { bits: formatNumber(quantBits("Q4_K_M"), lang, 1) })}</p>
         {missing.length > 0 && (

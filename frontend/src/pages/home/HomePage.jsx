@@ -1,7 +1,6 @@
 import { useI18n } from "../../i18n/index.jsx";
-import { DEFAULT_COMPAT } from "../../lib/domain.js";
+import { useCatalog } from "../../state/catalog.js";
 import { useModules } from "../../state/modules.jsx";
-import { useCompat } from "../../state/queries.js";
 import { Button, Page } from "../../ui/index.js";
 import { FirstSteps } from "./FirstSteps.jsx";
 import { Machine } from "./Machine.jsx";
@@ -12,7 +11,7 @@ export default function HomePage() {
   const { t } = useI18n();
   const { isEnabled } = useModules();
   // El mismo supuesto para el resumen y las recomendaciones: un veredicto, no dos.
-  const compat = useCompat({ engine: "llamacpp", ...DEFAULT_COMPAT });
+  const compat = useCatalog();
   return (
     <Page
       title={t("home.title")}

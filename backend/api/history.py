@@ -57,6 +57,8 @@ async def delete_run(run_id: str) -> dict[str, str]:
         run = s.get(BenchmarkRun, run_id)
         if not run:
             raise HTTPException(404, f"Unknown run: {run_id}")
+        if run.status == "running":
+            raise HTTPException(409, "This run is still in progress. Stop it first.")
         results = list(
             s.exec(select(BenchmarkResult).where(BenchmarkResult.run_id == run_id)).all()
         )

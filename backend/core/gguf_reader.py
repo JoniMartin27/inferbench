@@ -7,6 +7,7 @@ arquitectura, nombre, n_layer, n_kv_heads, head_dim, contexto, etc.
 
 from __future__ import annotations
 
+import math
 import re
 import struct
 from pathlib import Path
@@ -29,6 +30,23 @@ class GGUFType:
     UINT64 = 10
     INT64 = 11
     FLOAT64 = 12
+
+
+_TIPOS_NUMERICOS = {
+    GGUFType.UINT8,
+    GGUFType.INT8,
+    GGUFType.UINT16,
+    GGUFType.INT16,
+    GGUFType.UINT32,
+    GGUFType.INT32,
+    GGUFType.UINT64,
+    GGUFType.INT64,
+    GGUFType.FLOAT32,
+    GGUFType.FLOAT64,
+}
+
+# Ningún modelo se acerca a tantas capas; un array más largo no es un dato por capa.
+MAX_ARRAY_POR_CAPA = 1024
 
 
 def _read_string(data: bytes, offset: int) -> tuple[str, int]:
@@ -79,10 +97,15 @@ def _read_value(data: bytes, offset: int, value_type: int) -> tuple[Any, int]:
         offset += 4
         (arr_len,) = struct.unpack_from("<Q", data, offset)
         offset += 8
-        # Saltamos el contenido del array — sólo nos interesa el conteo
+        # Los numéricos cortos se conservan: son datos por capa (`head_count_kv` en gemma3n
+        # y en los híbridos). Del resto (vocabulario, merges) solo interesa el conteo.
+        guardar = arr_type in _TIPOS_NUMERICOS and arr_len <= MAX_ARRAY_POR_CAPA
+        valores: list[Any] = []
         for _ in range(arr_len):
-            _, offset = _read_value(data, offset, arr_type)
-        return f"<array[{arr_len}]>", offset
+            valor, offset = _read_value(data, offset, arr_type)
+            if guardar:
+                valores.append(valor)
+        return (valores if guardar else f"<array[{arr_len}]>"), offset
     raise ValueError(f"Tipo GGUF desconocido: {value_type}")
 
 
@@ -138,6 +161,25 @@ def _array_len(v: Any) -> int | None:
     return None
 
 
+def _entero(v: Any) -> int | None:
+    """Un campo entero de la cabecera, o None si no lo es.
+
+    Si viene como array por capa se devuelve la media redondeada hacia arriba: multiplicada
+    por el número de capas da el total real, sin quedarse corta.
+    """
+    if isinstance(v, list):
+        if not v or not all(type(x) is int for x in v):
+            return None
+        return math.ceil(sum(v) / len(v))
+    return v if type(v) is int else None
+
+
+def _cabezas_kv(meta: dict[str, Any], arch: str) -> int | None:
+    """Cabezas de KV; las de atención si la cabecera no las trae (modelo sin GQA)."""
+    crudo = meta.get(f"{arch}.attention.head_count_kv")
+    return _entero(crudo or meta.get(f"{arch}.attention.head_count"))
+
+
 def _parse_size_label(sl: Any) -> float | None:
     """'1B'→1e9, '1.5B'→1.5e9, '360M'→360e6. Devuelve None para formatos MoE ('8x7B')."""
     if not isinstance(sl, str):
@@ -165,17 +207,17 @@ def estimate_param_count(meta: dict[str, Any]) -> int | None:
 
     size_label_pc = _parse_size_label(meta.get("general.size_label"))
 
-    n_layer = meta.get(f"{arch}.block_count")
-    n_embd = meta.get(f"{arch}.embedding_length")
-    n_ff = meta.get(f"{arch}.feed_forward_length")
-    n_head = meta.get(f"{arch}.attention.head_count")
-    n_head_kv = meta.get(f"{arch}.attention.head_count_kv") or n_head
-    head_dim = meta.get(f"{arch}.attention.key_length") or (
+    n_layer = _entero(meta.get(f"{arch}.block_count"))
+    n_embd = _entero(meta.get(f"{arch}.embedding_length"))
+    n_ff = _entero(meta.get(f"{arch}.feed_forward_length"))
+    n_head = _entero(meta.get(f"{arch}.attention.head_count"))
+    n_head_kv = _cabezas_kv(meta, arch) or n_head
+    head_dim = _entero(meta.get(f"{arch}.attention.key_length")) or (
         (n_embd // n_head) if (n_embd and n_head) else None
     )
-    vocab = meta.get(f"{arch}.vocab_size") or _array_len(meta.get("tokenizer.ggml.tokens"))
-    n_expert = meta.get(f"{arch}.expert_count") or 0
-    n_ff_exp = meta.get(f"{arch}.expert_feed_forward_length") or n_ff
+    vocab = _entero(meta.get(f"{arch}.vocab_size")) or _array_len(meta.get("tokenizer.ggml.tokens"))
+    n_expert = _entero(meta.get(f"{arch}.expert_count")) or 0
+    n_ff_exp = _entero(meta.get(f"{arch}.expert_feed_forward_length")) or n_ff
 
     if not (n_layer and n_embd and n_ff and n_head and head_dim):
         return int(size_label_pc) if size_label_pc else None
@@ -204,14 +246,14 @@ def summarize(meta: dict[str, Any]) -> dict[str, Any]:
     arch = meta.get("general.architecture", "?")
     name = meta.get("general.name") or meta.get("general.basename") or ""
     quant_v = meta.get("general.file_type") or meta.get("general.quantization_version")
-    n_layer = meta.get(f"{arch}.block_count")
-    n_head = meta.get(f"{arch}.attention.head_count")
-    n_head_kv = meta.get(f"{arch}.attention.head_count_kv") or n_head
-    n_embd = meta.get(f"{arch}.embedding_length")
-    ctx = meta.get(f"{arch}.context_length")
+    n_layer = _entero(meta.get(f"{arch}.block_count"))
+    n_head = _entero(meta.get(f"{arch}.attention.head_count"))
+    n_head_kv = _cabezas_kv(meta, arch)
+    n_embd = _entero(meta.get(f"{arch}.embedding_length"))
+    ctx = _entero(meta.get(f"{arch}.context_length"))
     # head_dim desde key_length (igual que estimate_param_count): en modelos con head_dim
     # desacoplado de n_embd/n_head, n_embd//n_head da mal la KV-cache exacta.
-    head_dim = meta.get(f"{arch}.attention.key_length") or (
+    head_dim = _entero(meta.get(f"{arch}.attention.key_length")) or (
         (n_embd // n_head) if (n_embd and n_head) else None
     )
     return {

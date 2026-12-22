@@ -47,11 +47,12 @@ class GenerateRequest(BaseModel):
     negative_prompt: str = ""
     # Cotas defensivas en el borde de la API: sin esto, steps/width/height fuera de rango
     # llegan tal cual al subproceso sd.cpp (cuelgues largos o fallos opacos del binario).
-    steps: int = Field(default=20, ge=1, le=150)
-    width: int = Field(default=512, ge=64, le=2048)
-    height: int = Field(default=512, ge=64, le=2048)
+    # Sin valor → el del modelo servido (ver `ServeManager.generate`).
+    steps: int | None = Field(default=None, ge=1, le=150)
+    width: int | None = Field(default=None, ge=64, le=2048)
+    height: int | None = Field(default=None, ge=64, le=2048)
     seed: int = -1
-    cfg_scale: float = Field(default=7.0, ge=0.0, le=30.0)
+    cfg_scale: float | None = Field(default=None, ge=0.0, le=30.0)
     sampler: str | None = None
 
 
@@ -85,7 +86,7 @@ async def chat(req: ChatRequest) -> dict[str, Any]:
     if req.prompt is not None and not messages:
         messages = [{"role": "user", "content": req.prompt}]
     if not messages:
-        raise HTTPException(400, "Faltan 'messages' o 'prompt'.")
+        raise HTTPException(400, "Missing 'messages' or 'prompt'.")
     try:
         return await serve_core.get_manager().chat(
             messages=messages,
@@ -107,7 +108,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
     steps, tiempo). Proxy a stable-diffusion.cpp vía core/serve.py.
     """
     if not req.prompt or not req.prompt.strip():
-        raise HTTPException(400, "Falta 'prompt'.")
+        raise HTTPException(400, "Missing 'prompt'.")
     try:
         return await serve_core.get_manager().generate(
             prompt=req.prompt,

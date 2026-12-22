@@ -125,7 +125,7 @@ inferbench/
 
 | ID | Nombre | Tipo | Puerto | Imagen Docker | Optimizable |
 |----|--------|------|--------|---------------|-------------|
-| `llamacpp` | llama.cpp | local | 8080 | `ghcr.io/ggerganov/llama.cpp:server-cuda` | ✅ |
+| `llamacpp` | llama.cpp | local | 8080 | `ghcr.io/ggml-org/llama.cpp:server-cuda` | ✅ |
 | `ollama` | Ollama | local | 11434 | `ollama/ollama:latest` | ✅ |
 | `vllm` | vLLM | local | 8000 | `vllm/vllm-openai:latest` | ✅ |
 | `sglang` | SGLang | local | 30000 | `lmsysorg/sglang:latest` | ✅ |

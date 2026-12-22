@@ -21,14 +21,11 @@ import httpx
 import psutil
 from loguru import logger
 
-from . import binary_manager, compat, model_manager, native_runtime
-from .hardware import HardwareInfo, detect_hardware, native_vram_budget_gb
-from .models_catalog import get_model
-from .optimizer import (
-    _estimate_moe_offload,
-    get_optimal_config,
-    plan_llamacpp_run,
-)
+from . import binary_manager, model_manager, native_runtime
+from .bench.engine_wait import wait_engine_ready as _wait_engine_ready
+from .hardware import HardwareInfo, detect_hardware
+from .models_catalog import ImageSpec, Model, get_model
+from .optimizer import OptimalConfig, get_optimal_config, plan_launch, quant_candidates
 
 # Endpoint del motor servido. Texto: llamacpp nativo (8080, API OpenAI /v1).
 # Imagen: stable-diffusion.cpp nativo (7861, API A1111 /sdapi/v1 + OpenAI /v1/images).
@@ -44,24 +41,6 @@ def engine_endpoint(engine: str) -> str:
     """Base URL OpenAI del motor (sin /v1)."""
     port = ENGINE_PORTS.get(engine, 8080)
     return f"http://127.0.0.1:{port}"
-
-
-async def _wait_engine_ready(base_url: str, timeout: float = 120.0) -> None:
-    """Espera a que el endpoint /v1/models del motor responda 200."""
-    loop = asyncio.get_event_loop()
-    deadline = loop.time() + timeout
-    last_err: str | None = None
-    async with httpx.AsyncClient(timeout=httpx.Timeout(5.0)) as client:
-        while loop.time() < deadline:
-            try:
-                r = await client.get(f"{base_url.rstrip('/')}/v1/models")
-                if r.status_code == 200:
-                    return
-                last_err = f"HTTP {r.status_code}"
-            except Exception as e:  # noqa: BLE001 — el motor aún no escucha
-                last_err = str(e)
-            await asyncio.sleep(1.0)
-    raise RuntimeError(f"Engine not ready after {timeout:.0f}s ({last_err})")
 
 
 class ServeError(Exception):
@@ -111,6 +90,10 @@ class ServeManager:
         except Exception:  # noqa: BLE001
             return False
 
+    def _image_defaults(self) -> dict[str, Any] | None:
+        model = get_model(self.model_id) if self.model_id and self.modality == "image" else None
+        return model.image.as_defaults() if model and model.image else None
+
     def status_dict(self) -> dict[str, Any]:
         """Estado actual del slot según el CONTRATO HTTP.
 
@@ -133,9 +116,44 @@ class ServeManager:
             "phase": phase,
             "progress": self.progress,
             "message": self.message,
+            "image_defaults": self._image_defaults(),
         }
 
     # --- carga ------------------------------------------------------------------
+
+    @staticmethod
+    def _check_gpu_free() -> None:
+        """Rechaza la carga si hay un benchmark midiendo: lo pararía o lo falsearía."""
+        if ocupado := native_runtime.engine_in_use():
+            raise ServeError(f"{ocupado} Stop it or wait for it to finish.", status_code=409)
+
+    async def _pick_config(self, engine: str, model: Model, quant: str | None) -> OptimalConfig:
+        """Config con la que servir. Sin `quant`, la mejor que además EXISTA en el repo."""
+        if quant:
+            return get_optimal_config(engine, model.id, self._hw, quants=[quant])
+        candidatas = quant_candidates(engine, model.id, self._hw)
+        # Las que paginan desde disco, al final: un modelo residente así es inservible.
+        candidatas.sort(key=lambda c: c.status == "disk")
+        for c in candidatas:
+            fichero = model.hf_gguf.file_template.format(quant=c.quant)
+            if model_manager.gguf_installed(model, c.quant) or await model_manager.hf_file_exists(
+                model.hf_gguf.repo, fichero
+            ):
+                return c
+        raise ServeError(
+            f"No configuration of {model.id} fits on this hardware."
+            if not candidatas
+            else f"None of the quantizations of {model.id} that fit here is published in its repo.",
+            status_code=400,
+        )
+
+    async def _stop_own_engine(self, engine: str | None) -> None:
+        """Para el motor solo si es el que sirve este slot, no el de un benchmark."""
+        cargado = native_runtime.get_loaded(engine) if engine else None
+        if not engine or (cargado is not None and not cargado.get("served")):
+            return
+        await asyncio.to_thread(native_runtime.stop, engine)
+        native_runtime.set_loaded(engine, None)
 
     async def _cancel_pending_task(self) -> None:
         """Cancela y espera la tarea de carga en background previa, si sigue viva.
@@ -178,17 +196,17 @@ class ServeManager:
         # para que un engine inválido dé 400 aunque el modelo no exista.
         if engine not in ENGINE_PORTS:
             raise ServeError(
-                f"Motor '{engine}' no soportado en modo Serve (soportados: "
+                f"Engine '{engine}' is not supported in Serve (supported: "
                 f"{', '.join(ENGINE_PORTS)}).",
                 status_code=400,
             )
         model = get_model(model_id)
         if model is None:
-            raise ServeError(f"Modelo desconocido: {model_id}", status_code=404)
+            raise ServeError(f"Unknown model: {model_id}", status_code=404)
         if not model.hf_gguf:
             raise ServeError(
-                f"El modelo {model_id} no tiene fuente en HuggingFace; no se puede "
-                f"auto-descargar para servirlo.",
+                f"Model {model_id} has no HuggingFace source, so it can't be "
+                f"downloaded automatically.",
                 status_code=400,
             )
 
@@ -199,29 +217,24 @@ class ServeManager:
         # El motor de imagen solo sirve modelos de imagen y al revés.
         if model.is_image and engine != "stablediffusion":
             raise ServeError(
-                f"El modelo {model_id} es de imagen; sírvelo con el motor "
+                f"Model {model_id} generates images; serve it with "
                 f"'stablediffusion', no '{engine}'.",
                 status_code=400,
             )
         if not model.is_image and engine == "stablediffusion":
             raise ServeError(
-                f"El motor 'stablediffusion' solo sirve modelos de imagen; {model_id} es de texto.",
+                f"Engine 'stablediffusion' only serves image models; {model_id} is a text model.",
                 status_code=400,
             )
 
+        self._check_gpu_free()
         if model.is_image:
             return await self._load_image(model_id, engine)
 
         async with self._lock:
             # Resolver quant/ctx óptimos cuando vienen en None (misma lógica que el bench).
             self._hw = detect_hardware()
-            optimal = get_optimal_config(engine, model_id, self._hw)
-            if not optimal.feasible:
-                raise ServeError(
-                    f"Ninguna configuración de {model_id} cabe en este hardware. "
-                    + (optimal.rationale[-1] if optimal.rationale else ""),
-                    status_code=400,
-                )
+            optimal = await self._pick_config(engine, model, quant)
             chosen_quant = quant or optimal.quant or "Q4_K_M"
 
             # ¿Ya servimos exactamente esto y está vivo? → reusar sin reiniciar. Si el
@@ -239,25 +252,6 @@ class ServeManager:
                 logger.info(f"serve: reusando motor ya cargado {model_id}/{chosen_quant}")
                 return self.status_dict()
 
-            # Plan de arranque para el quant REAL (ctx/ngl correctos, no los del óptimo).
-            snap = compat.HardwareSnapshot(vram_gb=self._hw.primary_vram_gb, ram_gb=self._hw.ram_gb)
-            kv = optimal.kv_cache or "f16"
-            moe = optimal.moe_offload
-            if moe and model.is_moe:
-                moe = _estimate_moe_offload(model, snap, chosen_quant) or moe
-            # Contra la VRAM LIBRE, no la total: si el escritorio ya gasta media tarjeta,
-            # planificar con la total termina en `CUDA error: out of memory` (medido).
-            planned_ctx, ngl, ngl_mode = plan_llamacpp_run(
-                model,
-                snap,
-                quant=chosen_quant,
-                kv_k=kv,
-                kv_v=kv,
-                moe_offload=moe,
-                vram_budget_gb=native_vram_budget_gb(),
-            )
-            chosen_ctx = int(context) if context else planned_ctx
-
             # Si había otra carga en curso (downloading/starting), cancelarla antes de
             # sustituir self._task — si no, queda huérfana corriendo en background.
             await self._cancel_pending_task()
@@ -270,6 +264,14 @@ class ServeManager:
                 await asyncio.to_thread(native_runtime.stop, self.engine)
                 native_runtime.set_loaded(self.engine, None)
 
+            # Plan provisional, con el motor anterior ya parado (si no, su VRAM contaría como
+            # gastada). Se rehace justo antes de arrancar: la descarga puede tardar minutos.
+            kv = optimal.kv_cache or "f16"
+            plan = await asyncio.to_thread(
+                plan_launch, model, self._hw, quant=chosen_quant, kv_k=kv, kv_v=kv, ctx=context
+            )
+            chosen_ctx = plan.ctx
+
             # Fijar el slot en 'downloading' y lanzar la carga real en background.
             self.model_id = model_id
             self.engine = engine
@@ -281,7 +283,7 @@ class ServeManager:
             self.message = "Preparing engine and model…"
 
             self._task = asyncio.create_task(
-                self._run_load(model_id, engine, chosen_quant, chosen_ctx, kv, ngl, ngl_mode, moe)
+                self._run_load(model_id, engine, chosen_quant, context, kv)
             )
             return self.status_dict()
 
@@ -290,13 +292,11 @@ class ServeManager:
         model_id: str,
         engine: str,
         quant: str,
-        ctx: int,
+        context: int | None,
         kv: str,
-        ngl: int,
-        ngl_mode: str,
-        moe: int | None,
     ) -> None:
         """Tarea en background: binario → GGUF → arranque del motor → espera ready."""
+        started = False  # si falla antes de arrancar, el motor que haya no es de esta carga
         try:
             model = get_model(model_id)
             assert model is not None  # ya validado en load()
@@ -307,7 +307,7 @@ class ServeManager:
 
             async def bin_progress(evt: dict) -> None:
                 self.progress = evt.get("pct")
-                self.message = f"Binario: {evt.get('phase', 'descargando')}"
+                self.message = f"Binary: {evt.get('phase', 'downloading')}"
 
             if not binary_manager.llamacpp_fully_installed():
                 await binary_manager.install_llamacpp(progress=bin_progress)
@@ -320,7 +320,7 @@ class ServeManager:
                 pct = evt.get("pct")
                 if pct is not None:
                     self.progress = pct
-                self.message = f"Descargando modelo {quant} ({pct or 0:.0f}%)"
+                self.message = f"Downloading model {quant} ({pct or 0:.0f}%)"
 
             if not model_manager.gguf_installed(model, quant):
                 await model_manager.ensure_gguf(model, quant, progress=model_progress)
@@ -343,11 +343,18 @@ class ServeManager:
             self.progress = None
             self.message = "Starting the engine…"
 
+            assert self._hw is not None  # lo fija load()
+            plan = await asyncio.to_thread(
+                plan_launch, model, self._hw, quant=quant, kv_k=kv, kv_v=kv, ctx=context
+            )
+            ctx, ngl, ngl_mode, moe = plan.ctx, plan.ngl, plan.ngl_mode, plan.moe_offload
+            self.context = ctx
+
             n_threads = max(2, psutil.cpu_count(logical=False) or 4)
             port = ENGINE_PORTS[engine]
             args = [
                 "--host",
-                "0.0.0.0",
+                native_runtime.engine_host(),
                 "--port",
                 str(port),
                 "-m",
@@ -376,7 +383,10 @@ class ServeManager:
                 args += ["--n-cpu-moe", str(moe)]
 
             logger.info(f"serve start [{engine}]: ctx={ctx} ngl={ngl} ({ngl_mode}) quant={quant}")
-            native_runtime.start(engine, exe=binary, args=args, port=port)
+            # La descarga ha podido tardar minutos: puede haber empezado un benchmark.
+            self._check_gpu_free()
+            started = True
+            await asyncio.to_thread(native_runtime.start, engine, exe=binary, args=args, port=port)
             native_runtime.set_loaded(
                 engine,
                 {
@@ -384,16 +394,26 @@ class ServeManager:
                     "quant": quant,
                     "ctx": ctx,
                     "mmproj": bool(mmproj_path),
+                    "path": str(gguf_path),
+                    "resolved": {
+                        "contextLen": ctx,
+                        "kvCacheK": kv,
+                        "kvCacheV": kv,
+                        "ngl": ngl,
+                        "nglMode": ngl_mode,
+                        "flashAttn": True,
+                        **({"moeOffload": moe} if moe else {}),
+                    },
                     "served": True,
                 },
             )
 
             self.message = "Waiting for the engine to respond…"
-            await _wait_engine_ready(engine_endpoint(engine), timeout=120.0)
+            await _wait_engine_ready(engine_endpoint(engine), timeout=120.0, engine_id=engine)
 
             self.phase = "ready"
             self.progress = 100.0
-            self.message = f"Sirviendo {model_id} ({quant}) en {self.endpoint}"
+            self.message = f"Serving {model_id} ({quant}) at {self.endpoint}"
             logger.success(f"serve: {model_id}/{quant} listo en {self.endpoint}")
         except asyncio.CancelledError:
             # Una carga en curso puede cancelarse desde _cancel_pending_task() (otra
@@ -403,7 +423,7 @@ class ServeManager:
             self.phase = "error"
             self.message = "Load cancelled."
             try:
-                if engine:
+                if started:
                     await asyncio.to_thread(native_runtime.stop, engine)
                     native_runtime.set_loaded(engine, None)
             except Exception:  # noqa: BLE001
@@ -413,9 +433,9 @@ class ServeManager:
             logger.exception("serve: fallo al cargar el modelo")
             self.phase = "error"
             self.progress = None
-            self.message = f"Error al servir el modelo: {e}"
+            self.message = f"Could not serve the model: {e}"
             try:
-                if engine:
+                if started:
                     await asyncio.to_thread(native_runtime.stop, engine)
                     native_runtime.set_loaded(engine, None)
             except Exception:  # noqa: BLE001
@@ -465,6 +485,7 @@ class ServeManager:
 
     async def _run_load_image(self, model_id: str, engine: str) -> None:
         """Tarea en background: binario sd.cpp → checkpoint/auxiliares → arranque del server."""
+        started = False
         try:
             model = get_model(model_id)
             assert model is not None and model.hf_gguf is not None
@@ -475,7 +496,7 @@ class ServeManager:
 
             async def bin_progress(evt: dict) -> None:
                 self.progress = evt.get("pct")
-                self.message = f"Binario sd.cpp: {evt.get('phase', 'descargando')}"
+                self.message = f"sd.cpp binary: {evt.get('phase', 'downloading')}"
 
             if not binary_manager.stablediffusion_fully_installed():
                 await binary_manager.install_stablediffusion(progress=bin_progress)
@@ -486,7 +507,7 @@ class ServeManager:
                 pct = evt.get("pct")
                 if pct is not None:
                     self.progress = pct
-                self.message = f"Descargando {evt.get('kind', 'modelo')} ({pct or 0:.0f}%)"
+                self.message = f"Downloading {evt.get('kind', 'model')} ({pct or 0:.0f}%)"
 
             opts: dict[str, Any] = {}
             gg = model.hf_gguf
@@ -495,7 +516,7 @@ class ServeManager:
                 self.message = "Downloading the diffusion model and its auxiliary files…"
                 aux = await model_manager.ensure_all_aux(model, progress=model_progress)
                 if "diffusion_model" not in aux:
-                    raise RuntimeError(f"No se pudo obtener el diffusion-model de {model_id}")
+                    raise RuntimeError(f"Could not get the diffusion model of {model_id}")
                 opts["diffusion_model"] = str(aux["diffusion_model"])
                 for kind in ("vae", "clip_l", "clip_g", "t5xxl"):
                     if kind in aux:
@@ -506,7 +527,7 @@ class ServeManager:
                 ckpt = await model_manager.ensure_single_file(model, progress=model_progress)
                 if ckpt is None:
                     raise RuntimeError(
-                        f"El modelo {model_id} no declara checkpoint (`file`) ni diffusion-model"
+                        f"Model {model_id} declares neither a checkpoint (`file`) nor a diffusion model"
                     )
                 opts["model"] = str(ckpt)
 
@@ -533,18 +554,21 @@ class ServeManager:
             args = sd_engine.native_args(req)
 
             logger.info(f"serve start [image/{engine}]: {model_id} opts={list(opts)}")
-            native_runtime.start(engine, exe=binary, args=args, port=port)
+            # La descarga ha podido tardar minutos: puede haber empezado un benchmark.
+            self._check_gpu_free()
+            started = True
+            await asyncio.to_thread(native_runtime.start, engine, exe=binary, args=args, port=port)
             native_runtime.set_loaded(
                 engine,
                 {"model": model.id, "modality": "image", "served": True},
             )
 
             self.message = "Waiting for the image server to respond…"
-            await _wait_engine_ready(engine_endpoint(engine), timeout=180.0)
+            await _wait_engine_ready(engine_endpoint(engine), timeout=180.0, engine_id=engine)
 
             self.phase = "ready"
             self.progress = 100.0
-            self.message = f"Sirviendo {model_id} (imagen) en {self.endpoint}"
+            self.message = f"Serving {model_id} (image) at {self.endpoint}"
             logger.success(f"serve: {model_id} (imagen) listo en {self.endpoint}")
         except asyncio.CancelledError:
             # Igual que en _run_load: si el motor ya había arrancado cuando llegó la
@@ -552,7 +576,7 @@ class ServeManager:
             self.phase = "error"
             self.message = "Load cancelled."
             try:
-                if engine:
+                if started:
                     await asyncio.to_thread(native_runtime.stop, engine)
                     native_runtime.set_loaded(engine, None)
             except Exception:  # noqa: BLE001
@@ -562,9 +586,9 @@ class ServeManager:
             logger.exception("serve: fallo al cargar el modelo de imagen")
             self.phase = "error"
             self.progress = None
-            self.message = f"Error al servir el modelo de imagen: {e}"
+            self.message = f"Could not serve the image model: {e}"
             try:
-                if engine:
+                if started:
                     await asyncio.to_thread(native_runtime.stop, engine)
                     native_runtime.set_loaded(engine, None)
             except Exception:  # noqa: BLE001
@@ -576,11 +600,11 @@ class ServeManager:
         self,
         prompt: str,
         negative_prompt: str = "",
-        steps: int = 20,
-        width: int = 512,
-        height: int = 512,
+        steps: int | None = None,
+        width: int | None = None,
+        height: int | None = None,
         seed: int = -1,
-        cfg_scale: float = 7.0,
+        cfg_scale: float | None = None,
         sampler: str | None = None,
     ) -> dict[str, Any]:
         """Genera una imagen vía el server sd.cpp servido. 409 si no hay modelo de imagen
@@ -589,20 +613,27 @@ class ServeManager:
         """
         if self.modality != "image":
             raise ServeError(
-                "No hay ningún modelo de IMAGEN servido. Carga uno con /api/serve/load "
-                "(modelo modality='image') y espera a la fase 'ready'.",
+                "No image model is being served. Load one with /api/serve/load "
+                "(modality='image') and wait for phase 'ready'.",
                 status_code=409,
             )
         if self.phase != "ready" or not self.endpoint:
             raise ServeError(
-                "No hay ningún modelo de imagen servido y listo. Carga uno y espera a "
-                "la fase 'ready'.",
+                "No image model is ready. Load one and wait for phase 'ready'.",
                 status_code=409,
             )
         if not self._engine_running():
             self.phase = "error"
             self.message = "The image server process exited unexpectedly."
-            raise ServeError("El server de imagen ya no está corriendo.", status_code=409)
+            raise ServeError("The image server is no longer running.", status_code=409)
+
+        # Cada modelo pide lo suyo: con 20 pasos y cfg 7, los destilados (sd-turbo,
+        # flux-schnell: 4 pasos y cfg 1) tardan cinco veces más y salen quemados.
+        defectos = self._image_defaults() or ImageSpec().as_defaults()
+        steps = steps if steps is not None else defectos["steps"]
+        width = width if width is not None else defectos["width"]
+        height = height if height is not None else defectos["height"]
+        cfg_scale = cfg_scale if cfg_scale is not None else defectos["cfg_scale"]
 
         base = engine_endpoint(self.engine or "stablediffusion")
         url = f"{base}/sdapi/v1/txt2img"
@@ -636,24 +667,24 @@ class ServeManager:
                 resp = await client.post(url, json=body)
                 if resp.status_code >= 400:
                     raise ServeError(
-                        f"El server de imagen respondió HTTP {resp.status_code}: {resp.text[:300]}",
+                        f"The image server answered HTTP {resp.status_code}: {resp.text[:300]}",
                         status_code=502,
                     )
                 data = resp.json()
         except ServeError:
             raise
         except Exception as e:  # noqa: BLE001
-            raise ServeError(f"No se pudo contactar al server de imagen: {e}", status_code=502)
+            raise ServeError(f"Could not reach the image server: {e}", status_code=502)
 
         elapsed = round(loop.time() - t0, 2)
         if not isinstance(data, dict):
             raise ServeError(
-                "El server de imagen devolvió una respuesta con forma inesperada.",
+                "The image server returned an unexpected response.",
                 status_code=502,
             )
         images = data.get("images") or []
         if not images or not isinstance(images[0], str):
-            raise ServeError("El server de imagen no devolvió ninguna imagen.", status_code=502)
+            raise ServeError("The image server returned no image.", status_code=502)
         raw_b64 = images[0]
         # sd.cpp devuelve PNG base64 sin prefijo; el contrato pide data URL.
         image_b64 = raw_b64 if raw_b64.startswith("data:") else f"data:image/png;base64,{raw_b64}"
@@ -684,19 +715,18 @@ class ServeManager:
         """
         if self.modality == "image":
             raise ServeError(
-                "El modelo servido es de IMAGEN; usa /api/serve/generate, no /chat.",
+                "The served model generates images; use /api/serve/generate, not /chat.",
                 status_code=409,
             )
         if self.phase != "ready" or not self.endpoint:
             raise ServeError(
-                "No hay ningún modelo servido y listo. Carga uno con /api/serve/load "
-                "y espera a la fase 'ready'.",
+                "No model is ready. Load one with /api/serve/load and wait for phase 'ready'.",
                 status_code=409,
             )
         if not self._engine_running():
             self.phase = "error"
             self.message = "The engine process exited unexpectedly."
-            raise ServeError("El motor servido ya no está corriendo.", status_code=409)
+            raise ServeError("The served engine is no longer running.", status_code=409)
 
         url = f"{self.endpoint.rstrip('/')}/chat/completions"
         body = {
@@ -711,18 +741,18 @@ class ServeManager:
                 resp = await client.post(url, json=body)
                 if resp.status_code >= 400:
                     raise ServeError(
-                        f"El motor respondió HTTP {resp.status_code}: {resp.text[:300]}",
+                        f"The engine answered HTTP {resp.status_code}: {resp.text[:300]}",
                         status_code=502,
                     )
                 data = resp.json()
         except ServeError:
             raise
         except Exception as e:  # noqa: BLE001
-            raise ServeError(f"No se pudo contactar al motor servido: {e}", status_code=502)
+            raise ServeError(f"Could not reach the served engine: {e}", status_code=502)
 
         if not isinstance(data, dict):
             raise ServeError(
-                "El motor servido devolvió una respuesta con forma inesperada.",
+                "The served engine returned an unexpected response.",
                 status_code=502,
             )
         choices = data.get("choices") or [{}]
@@ -760,10 +790,9 @@ class ServeManager:
             engine = self.engine
             if engine:
                 try:
-                    await asyncio.to_thread(native_runtime.stop, engine)
+                    await self._stop_own_engine(engine)
                 except Exception as e:  # noqa: BLE001
                     logger.warning(f"serve: error parando el motor: {e}")
-                native_runtime.set_loaded(engine, None)
             self.model_id = None
             self.engine = None
             self.quant = None

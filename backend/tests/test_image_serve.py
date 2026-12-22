@@ -55,7 +55,7 @@ _GENERATE_KEYS = {
 def test_generate_without_image_model_returns_409():
     r = client.post("/api/serve/generate", json={"prompt": "un gato astronauta"})
     assert r.status_code == 409
-    assert "imagen" in r.json()["detail"].lower()
+    assert "no image model" in r.json()["detail"].lower()
 
 
 def test_generate_requires_prompt():

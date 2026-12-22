@@ -19,11 +19,9 @@ import json
 import os
 import re
 import statistics
-import subprocess
-import sys
-import tempfile
 import time
 import uuid
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, AsyncIterator
 
@@ -45,11 +43,10 @@ from .hardware import (
     detect_hardware,
     gpu_memory_gb,
     gpu_used_gb,
-    native_vram_budget_gb,
     safe_gpu_fraction,
 )
 from .models_catalog import Model, get_model
-from .optimizer import _estimate_moe_offload, get_optimal_config, plan_llamacpp_run
+from .optimizer import get_optimal_config, plan_launch
 
 # Reexport por compatibilidad. Ojo en los tests: estos nombres se parchean en `core.bench.*`
 # (un parche sobre `core.benchmark.<nombre>` no alcanza a las llamadas internas del paquete).
@@ -102,12 +99,14 @@ def _validate_base_url(url: str | None) -> None:
     )
 
 
+# 127.0.0.1 y no `localhost`: en Windows `localhost` prueba primero ::1, donde no escucha
+# nadie, y cada conexión nueva sumaba unos 250 ms al TTFT medido.
 DEFAULT_BASE_URLS: dict[str, str] = {
-    "llamacpp": "http://localhost:8080",
-    "vllm": "http://localhost:8000",
-    "sglang": "http://localhost:30000",
-    "tgi": "http://localhost:8088",
-    "ollama": "http://localhost:11434",
+    "llamacpp": "http://127.0.0.1:8080",
+    "vllm": "http://127.0.0.1:8000",
+    "sglang": "http://127.0.0.1:30000",
+    "tgi": "http://127.0.0.1:8088",
+    "ollama": "http://127.0.0.1:11434",
     "openai": "https://api.openai.com",
     "anthropic": "https://api.anthropic.com",
     "openrouter": "https://openrouter.ai/api",
@@ -290,141 +289,15 @@ from core.bench.scoring import (  # noqa: E402, F401
 )
 
 
-def _extract_code(output: str) -> str:
-    """Extrae el/los bloque(s) de código del output del modelo (fences markdown ```)."""
-    blocks = re.findall(r"```(?:python|py)?\s*\n(.*?)```", output, re.DOTALL | re.IGNORECASE)
-    if blocks:
-        return "\n\n".join(b.strip() for b in blocks)
-    return output  # sin fences: probar el texto crudo (la prosa dará SyntaxError → 0)
-
-
-def code_exec_enabled() -> bool:
-    """¿Se evalúa el prompt de código ejecutándolo? ACTIVADO por defecto (con sandbox);
-    se desactiva explícitamente con INFERBENCH_CODE_EXEC ∈ {0,false,no,off}."""
-    return os.environ.get("INFERBENCH_CODE_EXEC", "1").strip().lower() not in (
-        "0",
-        "false",
-        "no",
-        "off",
-    )
-
-
-# Preámbulo de SANDBOX que se ejecuta ANTES del código del modelo en el subproceso aislado.
-# El código de un LLM puede alucinar llamadas destructivas (os.remove, shutil.rmtree) o de
-# red (exfiltración). Defensa en profundidad — además de `python -I` + cwd temporal + timeout:
-#   1. Límites de recursos (CPU, memoria, tamaño de fichero, sin fork) — POSIX; en Windows el
-#      módulo `resource` no existe y se cae al timeout + bloqueos de abajo.
-#   2. Red deshabilitada (socket neutralizado).
-#   3. Syscalls destructivas de `os` neutralizadas.
-#   4. Import de módulos peligrosos bloqueado (subprocess, ctypes, urllib, http, shutil…).
-#   5. `open()` restringido al árbol del cwd temporal.
-_SANDBOX_PREAMBLE = (
-    "import sys as _sys, os as _os, builtins as _bi\n"
-    "def _deny(*a, **k):\n"
-    "    raise PermissionError('operacion bloqueada en el sandbox de inferbench')\n"
-    "try:\n"
-    "    import resource as _rsrc\n"
-    "    _rsrc.setrlimit(_rsrc.RLIMIT_CPU, (8, 8))\n"
-    "    _m = 1024 * 1024 * 1024\n"
-    "    _rsrc.setrlimit(_rsrc.RLIMIT_AS, (_m, _m))\n"
-    "    _rsrc.setrlimit(_rsrc.RLIMIT_FSIZE, (8 * 1024 * 1024, 8 * 1024 * 1024))\n"
-    "    try:\n"
-    "        _rsrc.setrlimit(_rsrc.RLIMIT_NPROC, (0, 0))\n"
-    "    except Exception:\n"
-    "        pass\n"
-    "except Exception:\n"
-    "    pass\n"
-    "try:\n"
-    "    import socket as _sock\n"
-    "    _sock.socket = _deny\n"
-    "    _sock.create_connection = _deny\n"
-    "    _sock.create_server = _deny\n"
-    "except Exception:\n"
-    "    pass\n"
-    "for _n in ('system','popen','remove','unlink','rmdir','removedirs','rename','replace',\n"
-    "          'startfile','execv','execve','execvp','spawnv','spawnl','kill','chmod','chown',\n"
-    "          'truncate','link','symlink'):\n"
-    "    if hasattr(_os, _n):\n"
-    "        try:\n"
-    "            setattr(_os, _n, _deny)\n"
-    "        except Exception:\n"
-    "            pass\n"
-    "_BLOCK = {'subprocess','multiprocessing','ctypes','socket','urllib','http','httplib',\n"
-    "          'requests','ftplib','smtplib','telnetlib','ssl','webbrowser','shutil','pty',\n"
-    "          'pickle','marshal','importlib'}\n"
-    "_real_import = _bi.__import__\n"
-    "def _safe_import(name, *a, **k):\n"
-    "    if name.split('.')[0] in _BLOCK or name in _BLOCK:\n"
-    "        raise ImportError('modulo %r bloqueado en el sandbox' % name)\n"
-    "    return _real_import(name, *a, **k)\n"
-    "_bi.__import__ = _safe_import\n"
-    "_CWD = _os.path.realpath(_os.getcwd())\n"
-    "_real_open = _bi.open\n"
-    "def _safe_open(file, mode='r', *a, **k):\n"
-    "    try:\n"
-    "        _p = _os.path.realpath(file)\n"
-    "    except Exception:\n"
-    "        raise PermissionError('ruta invalida en el sandbox')\n"
-    "    if not _p.startswith(_CWD):\n"
-    "        raise PermissionError('acceso a fichero fuera del sandbox: %s' % file)\n"
-    "    return _real_open(file, mode, *a, **k)\n"
-    "_bi.open = _safe_open\n"
+from core.bench.code_exec import (  # noqa: E402, F401
+    _extract_code,
+    _quality_code,
+    code_exec_enabled,
 )
-
-
-async def _quality_code(output: str, tests: list[str], timeout: float = 10.0) -> float:
-    """Calidad 0-100 EJECUTANDO el código del modelo contra casos de prueba reales.
-
-    Corre en un subproceso aislado (`python -I`, cwd temporal, timeout) con un SANDBOX
-    (`_SANDBOX_PREAMBLE`: límites de recursos, sin red, sin syscalls destructivas, imports
-    peligrosos bloqueados, `open` restringido al cwd). Activado por defecto; el gating de
-    si se ejecuta o no lo decide el llamador vía `code_exec_enabled()`.
-    """
-    code = _extract_code(output)
-    if not code.strip() or not tests:
-        return 0.0
-    runner = (
-        _SANDBOX_PREAMBLE + "\n" + code + "\n\n__tests = " + repr(list(tests)) + "\n"
-        "__p = 0\n"
-        "for __t in __tests:\n"
-        "    try:\n"
-        "        exec(__t, globals()); __p += 1\n"
-        "    except Exception:\n"
-        "        pass\n"
-        "print('__RESULT__', __p, len(__tests))\n"
-    )
-
-    def _run() -> str:
-        # subprocess.run en un HILO (vía asyncio.to_thread): no usa la maquinaria de
-        # subprocesos del event loop, que falla en el SelectorEventLoop de Windows. Así el
-        # scorer es robusto en cualquier loop. No bloquea el loop principal (corre en thread).
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
-            try:
-                r = subprocess.run(
-                    [sys.executable, "-I", "-c", runner],
-                    cwd=td,
-                    capture_output=True,
-                    text=True,
-                    timeout=timeout,
-                )
-                return r.stdout
-            except (subprocess.SubprocessError, OSError):
-                return ""
-
-    try:
-        out = await asyncio.to_thread(_run)
-    except Exception as e:
-        # Inesperado (subprocess.run ya atrapa sus propios fallos arriba): no tirar el
-        # benchmark por esto, pero dejar rastro — un 0 silencioso aquí parecería código
-        # incorrecto del modelo en vez de un fallo de infraestructura del scorer.
-        logger.warning(f"Code-exec scorer failed unexpectedly: {e}")
-        return 0.0
-    for line in reversed(out.splitlines()):
-        if line.startswith("__RESULT__"):
-            parts = line.split()
-            if len(parts) == 3 and parts[2].isdigit() and int(parts[2]) > 0:
-                return round(int(parts[1]) / int(parts[2]) * 100, 1)
-    return 0.0
+from core.bench.engine_wait import (  # noqa: E402, F401
+    _causa_de_muerte,
+    wait_engine_ready as _wait_engine_ready,
+)
 
 
 # Rúbrica en inglés y en un único mensaje de usuario (sin `system`): probado contra
@@ -494,49 +367,62 @@ async def _llm_judge_score(
     return _parse_judge_score(content)
 
 
+async def _agotar(lines: AsyncIterator[str]) -> None:
+    """Lee el final de la respuesta para que la conexión vuelva al pool y se reutilice.
+
+    Con un límite corto: la medición no puede depender de que el servidor cierre bien.
+    """
+    try:
+        async with asyncio.timeout(0.5):
+            async for _ in lines:
+                pass
+    except (TimeoutError, httpx.HTTPError):
+        pass
+
+
 async def _stream_openai_chat(
     base_url: str,
     model_id_for_engine: str,
     prompt: Prompt,
     sampling: dict[str, Any],
     headers: dict[str, str],
+    client: httpx.AsyncClient,
 ) -> AsyncIterator[tuple[str, Any]]:
     url = f"{base_url.rstrip('/')}/v1/chat/completions"
     body = _build_chat_body(model_id_for_engine, prompt, sampling)
 
     first = True
-    async with httpx.AsyncClient(timeout=httpx.Timeout(180.0, connect=10.0)) as client:
-        async with client.stream("POST", url, json=body, headers=headers) as resp:
-            if resp.status_code >= 400:
-                text = await resp.aread()
-                raise RuntimeError(
-                    f"HTTP {resp.status_code}: {text.decode(errors='replace')[:500]}"
-                )
-            async for line in resp.aiter_lines():
-                if not line:
+    async with client.stream("POST", url, json=body, headers=headers) as resp:
+        if resp.status_code >= 400:
+            text = await resp.aread()
+            raise RuntimeError(f"HTTP {resp.status_code}: {text.decode(errors='replace')[:500]}")
+        lines = resp.aiter_lines()
+        async for line in lines:
+            if not line:
+                continue
+            if line.startswith("data: "):
+                payload = line[6:].strip()
+                if payload == "[DONE]":
+                    await _agotar(lines)
+                    break
+                try:
+                    chunk = json.loads(payload)
+                except json.JSONDecodeError:
                     continue
-                if line.startswith("data: "):
-                    payload = line[6:].strip()
-                    if payload == "[DONE]":
-                        break
-                    try:
-                        chunk = json.loads(payload)
-                    except json.JSONDecodeError:
-                        continue
-                    delta = (chunk.get("choices") or [{}])[0].get("delta") or {}
-                    content = delta.get("content") or ""
-                    if content:
-                        if first:
-                            yield ("first_token", content)
-                            first = False
-                        else:
-                            yield ("token", content)
-                    # llama-server adjunta su medición INTERNA exacta en el chunk final
-                    # (predicted_per_second/prompt_per_second). Es mucho más precisa que
-                    # cronometrar desde el cliente (sin jitter de HTTP por token).
-                    tmg = chunk.get("timings")
-                    if tmg:
-                        yield ("timings", tmg)
+                delta = (chunk.get("choices") or [{}])[0].get("delta") or {}
+                content = delta.get("content") or ""
+                if content:
+                    if first:
+                        yield ("first_token", content)
+                        first = False
+                    else:
+                        yield ("token", content)
+                # llama-server adjunta su medición INTERNA exacta en el chunk final
+                # (predicted_per_second/prompt_per_second). Es mucho más precisa que
+                # cronometrar desde el cliente (sin jitter de HTTP por token).
+                tmg = chunk.get("timings")
+                if tmg:
+                    yield ("timings", tmg)
     yield ("done", None)
 
 
@@ -575,111 +461,52 @@ async def _stream_anthropic_chat(
     prompt: Prompt,
     sampling: dict[str, Any],
     headers: dict[str, str],
+    client: httpx.AsyncClient,
 ) -> AsyncIterator[tuple[str, Any]]:
     """Streaming de la API nativa de Anthropic. Endpoint `/v1/messages`, auth `x-api-key`
     + `anthropic-version`, y eventos SSE distintos (content_block_delta.delta.text)."""
     url = f"{base_url.rstrip('/')}/v1/messages"
     body = _build_anthropic_body(model_id_for_engine, prompt, sampling)
     first = True
-    async with httpx.AsyncClient(timeout=httpx.Timeout(180.0, connect=10.0)) as client:
-        async with client.stream("POST", url, json=body, headers=headers) as resp:
-            if resp.status_code >= 400:
-                text = await resp.aread()
-                raise RuntimeError(
-                    f"HTTP {resp.status_code}: {text.decode(errors='replace')[:500]}"
-                )
-            async for line in resp.aiter_lines():
-                if not line.startswith("data:"):
-                    continue
-                payload = line[5:].strip()
-                if not payload:
-                    continue
-                try:
-                    evt = json.loads(payload)
-                except json.JSONDecodeError:
-                    continue
-                etype = evt.get("type")
-                if etype == "content_block_delta":
-                    text = (evt.get("delta") or {}).get("text") or ""
-                    if text:
-                        if first:
-                            yield ("first_token", text)
-                            first = False
-                        else:
-                            yield ("token", text)
-                elif etype == "error":
-                    # Error a mitad de stream (rate limit, overloaded…). NO tragarlo:
-                    # propagarlo para que el run se marque como error real, no como
-                    # salida vacía atribuida erróneamente al modelo/KV.
-                    msg = (evt.get("error") or {}).get("message") or "unknown error"
-                    raise RuntimeError(f"Anthropic stream error: {msg}")
-                elif etype == "message_stop":
-                    break
+    async with client.stream("POST", url, json=body, headers=headers) as resp:
+        if resp.status_code >= 400:
+            text = await resp.aread()
+            raise RuntimeError(f"HTTP {resp.status_code}: {text.decode(errors='replace')[:500]}")
+        lines = resp.aiter_lines()
+        async for line in lines:
+            if not line.startswith("data:"):
+                continue
+            payload = line[5:].strip()
+            if not payload:
+                continue
+            try:
+                evt = json.loads(payload)
+            except json.JSONDecodeError:
+                continue
+            etype = evt.get("type")
+            if etype == "content_block_delta":
+                text = (evt.get("delta") or {}).get("text") or ""
+                if text:
+                    if first:
+                        yield ("first_token", text)
+                        first = False
+                    else:
+                        yield ("token", text)
+            elif etype == "error":
+                # Error a mitad de stream (rate limit, overloaded…). NO tragarlo:
+                # propagarlo para que el run se marque como error real, no como
+                # salida vacía atribuida erróneamente al modelo/KV.
+                msg = (evt.get("error") or {}).get("message") or "unknown error"
+                raise RuntimeError(f"Anthropic stream error: {msg}")
+            elif etype == "message_stop":
+                await _agotar(lines)
+                break
     yield ("done", None)
 
 
-_PISTAS_FALLO = (
-    "out of memory",
-    "cuda error",
-    "failed to load",
-    "error loading model",
-    "unable to load",
-    "assert",
-    "terminate called",
-    "not enough memory",
-    "insufficient",
-)
-
-
-def _causa_de_muerte(engine_id: str, lineas: int = 4) -> str:
-    """Por qué murió el motor nativo, sacado de su propio log. '' si no dice nada útil.
-
-    El log ya está en disco (`%APPDATA%\\InferBench\\logs\\<engine>.log`): la información
-    estaba ahí todo el rato y nadie la miraba.
-    """
-    try:
-        salida = native_runtime.logs(engine_id, tail=120)
-    except Exception:  # noqa: BLE001 - diagnóstico best-effort, nunca debe romper el run
-        return ""
-    interesantes = [
-        línea.strip()
-        for línea in salida.splitlines()
-        if línea.strip() and any(p in línea.lower() for p in _PISTAS_FALLO)
-    ]
-    return " | ".join(interesantes[-lineas:])
-
-
-async def _wait_engine_ready(
-    base_url: str, timeout: float = 90.0, *, engine_id: str | None = None
-) -> None:
-    """Espera a que el endpoint /v1/models responda 200.
-
-    Con `engine_id`, comprueba además en cada vuelta que el proceso del motor SIGUE VIVO.
-    MEDIDO el 2026-08-19: `llama-server` moría a los ~8 s con `CUDA error: out of memory`
-    y esta función seguía reintentando hasta agotar los 120 s para acabar diciendo
-    "All connection attempts failed" — un mensaje que no ayuda a nadie, teniendo la causa
-    escrita en el log del motor. Ahora se aborta en cuanto el proceso desaparece y se
-    reporta lo que dijo al morir.
-    """
-    deadline = time.time() + timeout
-    last_err = None
-    async with httpx.AsyncClient(timeout=httpx.Timeout(5.0)) as client:
-        while time.time() < deadline:
-            try:
-                r = await client.get(f"{base_url.rstrip('/')}/v1/models")
-                if r.status_code == 200:
-                    return
-                last_err = f"HTTP {r.status_code}"
-            except Exception as e:
-                last_err = str(e)
-            if engine_id is not None:
-                estado = native_runtime.status(engine_id)
-                if estado.state != "running":
-                    causa = _causa_de_muerte(engine_id)
-                    detalle = f": {causa}" if causa else f" ({last_err})"
-                    raise RuntimeError(f"The {engine_id} engine died while starting up{detalle}")
-            await asyncio.sleep(1.0)
-    raise RuntimeError(f"Engine not ready after {timeout}s ({last_err})")
+def _opts_pedidas(engine_opts: dict[str, Any] | None) -> dict[str, Any]:
+    """Opciones de motor que el usuario ha fijado, sin los huecos vacíos del formulario."""
+    return {k: v for k, v in (engine_opts or {}).items() if v is not None and v != ""}
 
 
 class BenchmarkRunner:
@@ -704,6 +531,14 @@ class BenchmarkRunner:
         self.base_url = req.base_url or DEFAULT_BASE_URLS.get(req.engine)
         self._owns_engine = False
         self.cancelled = asyncio.Event()
+        # Cómo terminó: running | done | error | cancelled. Es lo que se guarda en el
+        # Historial; antes se escribía `done` pasara lo que pasara.
+        self.outcome = "running"
+        self.error = ""
+        self.total = 0  # prompts que se van a ejecutar, tras filtrar los que no aplican
+        # Un solo cliente HTTP para todas las pasadas: abrir una conexión en cada una metía
+        # el apretón de manos (TLS incluido en las APIs) dentro del TTFT.
+        self._client: httpx.AsyncClient | None = None
 
     def cancel(self) -> None:
         self.cancelled.set()
@@ -719,8 +554,42 @@ class BenchmarkRunner:
                 pass
         self.queue.put_nowait(evt)
 
+    async def _finish(self, *, error: str = "", cancelled: bool = False) -> None:
+        if self.cancelled.is_set():
+            # Un fallo provocado por la propia parada no es un error de la medición.
+            error, cancelled = "", True
+        self.outcome = "error" if error else "cancelled" if cancelled else "done"
+        self.error = error
+        evt: dict[str, Any] = {"type": "done", "run_id": self.run_id, "cancelled": cancelled}
+        if error:
+            evt["error"] = error
+        await self.emit(evt)
+
     async def run(self) -> None:
+        if not self.is_api and not self.cancelled.is_set():
+            # Quien llega aquí ya tiene el turno de los benchmarks: si aun así hay alguien
+            # usando la GPU, es una medida de calidad, y las dos saldrían falseadas.
+            if ocupado := native_runtime.engine_in_use():
+                await self.emit({"type": "log", "level": "error", "text": ocupado})
+                await self._finish(error=f"{ocupado} Stop it or wait for it to finish.")
+                await self.emit({"type": "_eof"})
+                return
+        uso = (
+            nullcontext()
+            if self.is_api
+            else native_runtime.in_use(self.req.engine, "A benchmark is running.")
+        )
+        with uso:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(180.0, connect=10.0)) as client:
+                self._client = client
+                await self._run()
+
+    async def _run(self) -> None:
         try:
+            if self.cancelled.is_set():
+                # Se paró mientras esperaba turno: no tocar el motor que usa la otra run.
+                await self._finish(cancelled=True)
+                return
             prompts = [p for p in (get_prompt(pid) for pid in self.req.prompts) if p]
             # Gating de visión: un prompt con imagen necesita un modelo multimodal (con
             # mmproj) en local. Para APIs lo dejamos pasar (gpt-4o etc. son multimodales).
@@ -761,18 +630,21 @@ class BenchmarkRunner:
             # Antes se seguía adelante, se arrancaba el motor y se emitía `done` sin un solo
             # `result` ni error — desde fuera parecía que el benchmark "había ido bien" pero
             # no aparecía nada. Es justo el síntoma de "no puedo lanzar modelos de visión".
-            if prompts and not kept:
+            if not kept:
                 omitidos = ", ".join(p.id for p in prompts)
                 msg = (
                     f"No prompt can run with this combination (skipped: {omitidos}). "
                     f"Image prompts need a vision model: from the catalog, one tagged `vision`; "
                     f"from disk, a .gguf with its mmproj in the same folder."
+                    if prompts
+                    else f"None of the requested prompts exist: {', '.join(self.req.prompts) or '-'}."
                 )
                 await self.emit({"type": "log", "level": "error", "text": msg})
-                await self.emit({"type": "done", "run_id": self.run_id, "error": msg})
+                await self._finish(error=msg)
                 return
 
             prompts = kept
+            self.total = len(prompts)
             await self.emit({"type": "start", "run_id": self.run_id, "total": len(prompts)})
 
             if self.req.auto and not self.is_api:
@@ -786,19 +658,19 @@ class BenchmarkRunner:
                             "text": "Download/installation cancelled by the user",
                         }
                     )
-                    await self.emit({"type": "done", "run_id": self.run_id, "cancelled": True})
+                    await self._finish(cancelled=True)
                     return
                 except Exception as e:
                     logger.exception("bootstrap failed")
                     await self.emit({"type": "log", "level": "error", "text": f"Bootstrap: {e}"})
-                    await self.emit({"type": "done", "run_id": self.run_id, "error": str(e)})
+                    await self._finish(error=str(e) or type(e).__name__)
                     return
 
             if self.cancelled.is_set():
                 await self.emit(
                     {"type": "log", "level": "warn", "text": "Cancelled before starting"}
                 )
-                await self.emit({"type": "done", "run_id": self.run_id, "cancelled": True})
+                await self._finish(cancelled=True)
                 return
 
             # APIs: si el request no trae key, usar la guardada en el keyring del SO.
@@ -819,17 +691,17 @@ class BenchmarkRunner:
                     break
                 await self._run_one(prompt, headers)
 
-            await self.emit(
-                {
-                    "type": "done",
-                    "run_id": self.run_id,
-                    "cancelled": self.cancelled.is_set(),
-                }
-            )
+            if self.cancelled.is_set():
+                await self._finish(cancelled=True)
+            elif self.results and all(r.error for r in self.results):
+                # Ni un prompt ha salido bien: esto no es una medición terminada.
+                await self._finish(error=self.results[0].error)
+            else:
+                await self._finish()
         except Exception as e:
             logger.exception("benchmark failed")
             await self.emit({"type": "log", "level": "error", "text": f"Fatal: {e}"})
-            await self.emit({"type": "done", "run_id": self.run_id, "error": str(e)})
+            await self._finish(error=str(e) or type(e).__name__)
         finally:
             if self._owns_engine and (not self.req.keep_alive or self.cancelled.is_set()):
                 try:
@@ -847,7 +719,9 @@ class BenchmarkRunner:
                     # No relanzar: el run ya terminó y este teardown es best-effort, pero
                     # silenciarlo del todo escondería un motor/contenedor zombi ocupando GPU.
                     logger.warning(f"Failed to stop engine {self.req.engine} after run: {e}")
-            await self.queue.put({"type": "_eof"})
+            # Con emit y no con `put`: con la cola llena y sin nadie leyendo, `put` esperaba
+            # para siempre con el lock del motor tomado.
+            await self.emit({"type": "_eof"})
 
     async def _bootstrap(self) -> None:
         """Asegura: binario/imagen + modelo + motor corriendo. Dispatcha por motor."""
@@ -924,7 +798,13 @@ class BenchmarkRunner:
         # Si ya está corriendo el contenedor con el mismo modelo, reusa
         loaded = native_runtime.get_loaded(self.req.engine)
         st = engine.status()
-        if st and st.state == "running" and loaded and loaded.get("model") == hf_id:
+        pedido = {
+            "model": hf_id,
+            "quant": self.req.quant,
+            "opts": _opts_pedidas(self.req.engine_opts),
+        }
+        self.resolved_opts = {"contextLen": self.req.engine_opts.get("contextLen") or 4096}
+        if st and st.state == "running" and loaded == pedido:
             await self.emit(
                 {
                     "type": "log",
@@ -980,13 +860,10 @@ class BenchmarkRunner:
                 }
             )
             await engine.start(ereq)
-            native_runtime.set_loaded(
-                self.req.engine,
-                {"model": hf_id, "quant": self.req.quant},
-            )
+            native_runtime.set_loaded(self.req.engine, pedido)
             self._owns_engine = True
 
-        self.base_url = f"http://localhost:{port}"
+        self.base_url = f"http://127.0.0.1:{port}"
         # Para vLLM y similares, el field "model" en el request DEBE ser el hf_id
         self.req.model = hf_id
 
@@ -997,7 +874,9 @@ class BenchmarkRunner:
                 "text": "Waiting for engine to be ready (may take several minutes on first start)…",
             }
         )
-        await _wait_engine_ready(self.base_url, timeout=600.0)
+        await _wait_engine_ready(
+            self.base_url, timeout=600.0, container=self.req.engine, cancelled=self.cancelled
+        )
         await self.emit({"type": "engine.ready", "base_url": self.base_url})
 
     async def _bootstrap_llamacpp(self) -> None:
@@ -1183,12 +1062,27 @@ class BenchmarkRunner:
         # 3. Motor: reusar si está corriendo CON el mismo modelo+quant+mmproj; si no, reiniciar
         st = native_runtime.status("llamacpp")
         loaded = native_runtime.get_loaded("llamacpp")
+        opts = _opts_pedidas(self.req.engine_opts)
+        # Lo que tiene que coincidir para reutilizar: el fichero (dos GGUF locales pueden
+        # compartir id) y las opciones PEDIDAS. No el plan resuelto: depende de la VRAM
+        # libre, que con el propio motor cargado siempre es menor.
         same_model = (
             loaded is not None
-            and loaded.get("model") == self.req.model
-            and loaded.get("quant") == self.req.quant
+            and loaded.get("path") == str(gguf_path)
             and loaded.get("mmproj", False) == bool(mmproj_path)
+            and loaded.get("opts") == opts
         )
+        if st.state == "running" and loaded and loaded.get("served"):
+            servido = loaded.get("resolved") or {}
+            same_model = loaded.get("path") == str(gguf_path) and all(
+                servido.get(k) == v for k, v in opts.items()
+            )
+            if not same_model:
+                raise RuntimeError(
+                    f"llama.cpp is busy: the Serve tab is serving {loaded.get('model')} "
+                    f"({loaded.get('quant')}). Stop it there before benchmarking another model "
+                    f"or configuration."
+                )
         if st.state == "running" and not same_model:
             await self.emit(
                 {
@@ -1200,7 +1094,7 @@ class BenchmarkRunner:
                     ),
                 }
             )
-            native_runtime.stop("llamacpp")
+            await asyncio.to_thread(native_runtime.stop, "llamacpp")
             st = native_runtime.status("llamacpp")
 
         if st.state == "running" and same_model:
@@ -1211,10 +1105,14 @@ class BenchmarkRunner:
                     "text": f"Reusing engine with {loaded['model']}/{loaded['quant']}",
                 }
             )
+            self.resolved_opts = dict(loaded.get("resolved") or {})
+            # Serve puede estar todavía cargándolo.
+            await _wait_engine_ready(
+                self.base_url, timeout=120.0, engine_id="llamacpp", cancelled=self.cancelled
+            )
         else:
             # Config base del optimizer (para flags/MoE heurísticos)…
             optimal = get_optimal_config("llamacpp", model.id, self.hw)
-            snap = compat.HardwareSnapshot(vram_gb=self.hw.primary_vram_gb, ram_gb=self.hw.ram_gb)
             req_opts = self.req.engine_opts or {}
 
             # …pero ctx/ngl se calculan para el quant REAL y la KV efectiva que se corren
@@ -1224,29 +1122,21 @@ class BenchmarkRunner:
             kv_k = req_opts.get("kvCacheK") or req_opts.get("kvCache") or kv_default
             kv_v = req_opts.get("kvCacheV") or req_opts.get("kvCache") or kv_default
             kv_in_ram = bool(req_opts.get("nkvo"))
-            moe = optimal.moe_offload
-            # El optimizer estimó el offload con Q4_K_M; recalcúlalo para el quant REAL que se
-            # ejecuta (un Q8_0 ocupa ~2× y necesita descargar MÁS capas para no saturar la VRAM).
-            if moe and model.is_moe:
-                moe = _estimate_moe_offload(model, snap, self.req.quant) or moe
-
-            # Planificar contra la VRAM LIBRE, no contra la total de la tarjeta. MEDIDO en
-            # una 3070 de 8 GB con el escritorio ocupando 2,4 GB: el plan de llama-3.1-8b
-            # Q4_K_M salía ctx 23552 con las 33 capas en GPU (4,4 GB de pesos + 2,9 GB de
-            # KV = 7,3 GB) sobre 5,7 GB libres → `CUDA error: out of memory` y benchmark
-            # perdido. Los motores Docker ya se planificaban así; el nativo no.
-            presupuesto = native_vram_budget_gb()
-            ctx, ngl, ngl_mode = plan_llamacpp_run(
+            # El contexto manual del usuario manda, y las capas se calculan para él.
+            ctx_pedido = req_opts.get("contextLen")
+            plan = await asyncio.to_thread(
+                plan_launch,
                 model,
-                snap,
+                self.hw,
                 quant=self.req.quant,
                 kv_k=kv_k,
                 kv_v=kv_v,
                 kv_in_ram=kv_in_ram,
-                moe_offload=moe,
-                vram_budget_gb=presupuesto,
+                ctx=max(256, int(ctx_pedido)) if ctx_pedido else None,
             )
-            if presupuesto and presupuesto < snap.vram_gb - 0.5:
+            ctx, ngl, ngl_mode, moe = plan.ctx, plan.ngl, plan.ngl_mode, plan.moe_offload
+            presupuesto = plan.vram_budget_gb
+            if presupuesto and presupuesto < self.hw.primary_vram_gb - 0.5:
                 # El usuario tiene que saber POR QUÉ su plan es más pequeño de lo que la
                 # tarjeta promete: si no, parece que inferbench infrautiliza su GPU.
                 await self.emit(
@@ -1254,15 +1144,14 @@ class BenchmarkRunner:
                         "type": "log",
                         "level": "warn",
                         "text": (
-                            f"Planning with {presupuesto:.1f} GB of the {snap.vram_gb:.1f} GB "
-                            f"on this GPU: other apps (the desktop) are using the rest. "
-                            f"Context and GPU layers are sized to what is actually free. "
-                            f"Close them, or set INFERBENCH_NATIVE_VRAM_MARGIN_GB, to use more."
+                            f"Planning with {presupuesto:.1f} GB of the "
+                            f"{self.hw.primary_vram_gb:.1f} GB on this GPU: other apps (the "
+                            f"desktop) are using the rest. Context and GPU layers are sized to "
+                            f"what is actually free. Close them, or set "
+                            f"INFERBENCH_NATIVE_VRAM_MARGIN_GB, to use more."
                         ),
                     }
                 )
-            if req_opts.get("contextLen"):  # el contexto manual del usuario manda
-                ctx = max(256, int(req_opts["contextLen"]))
 
             # Flags efectivas: base del optimizer, sobreescritas por engine_opts (sin duplicar).
             # KV cuantizada (≠ f16) REQUIERE flash attention en llama.cpp → forzar -fa on.
@@ -1300,7 +1189,7 @@ class BenchmarkRunner:
                     "level": "info",
                     "text": (
                         f"Plan: quant={self.req.quant} ctx={ctx} ngl={ngl} ({ngl_mode}) "
-                        f"KV={kv_k}/{kv_v}{' en RAM' if kv_in_ram else ''} "
+                        f"KV={kv_k}/{kv_v}{' in RAM' if kv_in_ram else ''} "
                         f"fa={'on' if fa else 'off'}"
                     ),
                 }
@@ -1308,7 +1197,7 @@ class BenchmarkRunner:
 
             args = [
                 "--host",
-                "0.0.0.0",
+                native_runtime.engine_host(),
                 "--port",
                 "8080",
                 "-m",
@@ -1336,10 +1225,9 @@ class BenchmarkRunner:
                 args += ["--mmproj", str(mmproj_path)]
             if moe:
                 args += ["--n-cpu-moe", str(moe)]
-            if mlock:
-                args += ["--mlock"]
-            if no_mmap:
-                args += ["--no-mmap"]
+            args += await asyncio.to_thread(
+                native_runtime.memory_flags, binary, mlock=mlock, no_mmap=no_mmap
+            )
             if cache_reuse:
                 args += ["--cache-reuse", str(int(cache_reuse))]
             if kv_in_ram:
@@ -1348,7 +1236,9 @@ class BenchmarkRunner:
                 args += ["--swa-full"]
 
             await self.emit({"type": "engine.start", "binary": str(binary), "args": args})
-            native_runtime.start("llamacpp", exe=binary, args=args, port=8080)
+            await asyncio.to_thread(
+                native_runtime.start, "llamacpp", exe=binary, args=args, port=8080
+            )
             native_runtime.set_loaded(
                 "llamacpp",
                 {
@@ -1357,6 +1247,9 @@ class BenchmarkRunner:
                     "ctx": ctx,
                     "kv": f"{kv_k}/{kv_v}",
                     "mmproj": bool(mmproj_path),
+                    "path": str(gguf_path),
+                    "opts": opts,
+                    "resolved": self.resolved_opts,
                 },
             )
             self._owns_engine = True
@@ -1366,7 +1259,9 @@ class BenchmarkRunner:
             )
             # `engine_id` para que, si llama-server se muere al arrancar (OOM de CUDA,
             # GGUF corrupto…), se aborte al instante con SU error en vez de esperar 120 s.
-            await _wait_engine_ready(self.base_url, timeout=120.0, engine_id="llamacpp")
+            await _wait_engine_ready(
+                self.base_url, timeout=120.0, engine_id="llamacpp", cancelled=self.cancelled
+            )
             await self.emit({"type": "engine.ready", "base_url": self.base_url})
 
     async def _one_pass(
@@ -1378,7 +1273,7 @@ class BenchmarkRunner:
         jitter de HTTP — y cae a la medición desde el cliente si no (APIs cloud, ollama…).
         `measure=False` es un warmup: no emite progreso y su resultado se descarta.
         """
-        t0 = time.perf_counter()
+        t0 = t_last = time.perf_counter()
         ttft_ms: int | None = None
         text_chunks: list[str] = []
         token_count = 0
@@ -1394,11 +1289,13 @@ class BenchmarkRunner:
         )
         try:
             async for kind, data in stream_fn(
-                self.base_url, model_for_engine, prompt, self.req.sampling, headers
+                self.base_url, model_for_engine, prompt, self.req.sampling, headers, self._client
             ):
                 if self.cancelled.is_set():
                     break
                 now = time.perf_counter()
+                if kind in ("first_token", "token"):
+                    t_last = now
                 if kind == "first_token":
                     ttft_ms = int((now - t0) * 1000)
                     if measure:
@@ -1439,8 +1336,7 @@ class BenchmarkRunner:
             if measure:
                 await self.emit({"type": "log", "level": "error", "text": f"{prompt.id}: {error}"})
 
-        elapsed_total = time.perf_counter() - t0
-        gen_time = elapsed_total - (ttft_ms or 0) / 1000.0
+        gen_time = t_last - t0 - (ttft_ms or 0) / 1000.0
         # Decode tok/s preferido: el del motor (exacto). Fallback: cliente (tokens TRAS el
         # primero / tiempo TRAS el primero — el 1er token cuenta como TTFT, ya excluido).
         client_tps = (token_count - 1) / gen_time if gen_time > 0 and token_count > 1 else 0.0
@@ -1456,6 +1352,25 @@ class BenchmarkRunner:
             "error": error,
         }
 
+    async def _pass_or_cancel(self, *args: Any, **kw: Any) -> dict[str, Any] | None:
+        """Una pasada que se corta en cuanto el usuario para la run (devuelve None).
+
+        Sin esto, parar durante un prefill largo esperaba al primer token, y la pasada
+        cortada a medias entraba en la mediana como si estuviera completa.
+        """
+        pasada = asyncio.create_task(self._one_pass(*args, **kw))
+        parar = asyncio.create_task(self.cancelled.wait())
+        try:
+            await asyncio.wait({pasada, parar}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            parar.cancel()
+            if not pasada.done():
+                pasada.cancel()
+        if self.cancelled.is_set():
+            await asyncio.gather(pasada, return_exceptions=True)
+            return None
+        return pasada.result()
+
     async def _run_one(self, prompt: Prompt, headers: dict[str, str]) -> None:
         await self.emit(
             {
@@ -1467,7 +1382,7 @@ class BenchmarkRunner:
         )
 
         if not self.base_url:
-            err = f"No base_url para motor {self.req.engine}"
+            err = f"No base_url for engine {self.req.engine}"
             await self.emit({"type": "log", "level": "error", "text": err})
             await self._record_error(prompt, err)
             return
@@ -1480,7 +1395,7 @@ class BenchmarkRunner:
         # tokens de verdad sin aportar — la latencia cloud no tiene caché frío local.
         if WARMUP_ENABLED and not self.is_api and not self.cancelled.is_set():
             await self.emit({"type": "phase", "phase": "warmup"})
-            await self._one_pass(prompt, headers, model_for_engine, measure=False)
+            await self._pass_or_cancel(prompt, headers, model_for_engine, measure=False)
 
         # N pasadas medidas → mediana + desviación. Si una falla, paramos (no insistir).
         samples: list[dict[str, Any]] = []
@@ -1492,7 +1407,9 @@ class BenchmarkRunner:
                 await self.emit(
                     {"type": "phase", "phase": "sample", "iter": i + 1, "iters": MEASURE_ITERS}
                 )
-            res = await self._one_pass(prompt, headers, model_for_engine, measure=True)
+            res = await self._pass_or_cancel(prompt, headers, model_for_engine, measure=True)
+            if res is None:
+                break
             last = res
             if res["error"]:
                 break

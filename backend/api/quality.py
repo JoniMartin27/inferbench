@@ -17,7 +17,7 @@ from fastapi.responses import StreamingResponse
 from loguru import logger
 from pydantic import BaseModel
 
-from core import local_models, perplexity as ppl
+from core import local_models, native_runtime, perplexity as ppl
 
 router = APIRouter(prefix="/api/quality", tags=["quality"])
 
@@ -25,6 +25,7 @@ router = APIRouter(prefix="/api/quality", tags=["quality"])
 # devuelve el id al momento y el stream va aparte.
 _TRABAJOS: dict[str, asyncio.Queue] = {}
 _TAREAS: dict[str, asyncio.Task] = {}
+_MODELOS: dict[str, str] = {}  # id -> modelo que se está midiendo
 
 
 def active_work() -> str | None:
@@ -74,9 +75,21 @@ def _agrupar_por_modelo() -> dict[str, dict[str, local_models.LocalModel]]:
 async def candidatos() -> list[Candidato]:
     """Modelos con al menos dos cuantizaciones en disco: los únicos comparables.
 
-    Con una sola cuantización no hay nada que medir — el daño es *relativo* a una
+    Con una sola cuantización no hay nada que medir: el daño es *relativo* a una
     referencia, y la referencia tiene que ser el MISMO modelo a más precisión.
     """
+    # Recorre las carpetas de modelos: en un hilo, para no parar el event loop.
+    return await asyncio.to_thread(_candidatos)
+
+
+def _medida_util(comp: ppl.ComparativaCuant) -> bool:
+    """¿Hay algo que guardar? Una medida fallida no puede pisar la buena anterior."""
+    if any(m.es_referencia and m.error for m in comp.medidas):
+        return False
+    return any(not m.es_referencia and not m.error for m in comp.medidas)
+
+
+def _candidatos() -> list[Candidato]:
     medidos = {c.get("modelo") for c in cargar_resultados()}
     salida: list[Candidato] = []
     for base, porquant in _agrupar_por_modelo().items():
@@ -108,13 +121,16 @@ async def medir(req: PeticionMedida) -> dict:
             status_code=400,
             detail="llama-perplexity is not installed. Install the llama.cpp engine first.",
         )
-    grupos = _agrupar_por_modelo()
+    grupos = await asyncio.to_thread(_agrupar_por_modelo)
     porquant = grupos.get(req.modelo)
     if not porquant or len(porquant) < 2:
         raise HTTPException(
             status_code=404,
             detail=f"'{req.modelo}' needs at least two local quantizations to compare.",
         )
+
+    if motivo := active_work() or native_runtime.engine_in_use():
+        raise HTTPException(status_code=409, detail=motivo)
 
     job = uuid.uuid4().hex[:10]
     cola: asyncio.Queue = asyncio.Queue()
@@ -124,14 +140,18 @@ async def medir(req: PeticionMedida) -> dict:
 
     async def trabajo():
         try:
-            comp = await ppl.comparar_quants(
-                rutas,
-                ctx=req.ctx,
-                chunks=req.chunks,
-                ngl=req.ngl,
-                al_evento=cola.put_nowait,
-            )
-            guardar_resultado(comp.dict())
+            with native_runtime.in_use("llamacpp", "A quantization measurement is running."):
+                comp = await ppl.comparar_quants(
+                    rutas,
+                    ctx=req.ctx,
+                    chunks=req.chunks,
+                    ngl=req.ngl,
+                    al_evento=cola.put_nowait,
+                )
+            if _medida_util(comp):
+                guardar_resultado(comp.dict())
+            else:
+                logger.warning(f"medida de {req.modelo} fallida: se conserva la anterior")
         except Exception as e:  # noqa: BLE001 - el fallo tiene que llegar al usuario
             logger.exception("medida de cuantización fallida")
             cola.put_nowait({"type": "error", "detail": str(e)})
@@ -139,7 +159,26 @@ async def medir(req: PeticionMedida) -> dict:
             cola.put_nowait({"type": "eof"})
 
     _TAREAS[job] = asyncio.create_task(trabajo())
+    _MODELOS[job] = req.modelo
     return {"job_id": job, "modelo": req.modelo, "quants": len(rutas)}
+
+
+class MedidaActiva(BaseModel):
+    id: str
+    modelo: str
+
+
+class MedidaEnCurso(BaseModel):
+    job: MedidaActiva | None = None
+
+
+@router.get("/active")
+async def activa() -> MedidaEnCurso:
+    """La medida en marcha, para volver a engancharse a ella tras recargar."""
+    for job, tarea in _TAREAS.items():
+        if not tarea.done():
+            return MedidaEnCurso(job=MedidaActiva(id=job, modelo=_MODELOS.get(job, "")))
+    return MedidaEnCurso()
 
 
 @router.get("/measure/{job}/stream")
@@ -156,6 +195,7 @@ async def stream(job: str) -> StreamingResponse:
             yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
         _TRABAJOS.pop(job, None)
         _TAREAS.pop(job, None)
+        _MODELOS.pop(job, None)
 
     return StreamingResponse(eventos(), media_type="text/event-stream")
 

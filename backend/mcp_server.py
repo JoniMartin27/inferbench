@@ -241,17 +241,19 @@ def _build_server():
     @mcp.tool()
     async def generate_image(
         prompt: str,
-        steps: int = 20,
-        width: int = 512,
-        height: int = 512,
+        steps: int | None = None,
+        width: int | None = None,
+        height: int | None = None,
         seed: int = -1,
         negative_prompt: str = "",
+        cfg_scale: float | None = None,
     ):
         """Genera una imagen con el modelo de IMAGEN servido (stable-diffusion.cpp).
 
         Requiere un modelo modality='image' en phase 'ready' (sírvelo antes con serve_model,
         ej. 'sd-turbo' o 'flux.1-schnell-q4'). Devuelve la imagen para que el cliente la
-        MUESTRE, más una línea de texto con seed y tiempo de generación.
+        MUESTRE, más una línea de texto con seed y tiempo de generación. Deja `steps`,
+        `cfg_scale`, `width` y `height` sin valor para usar los propios del modelo.
         """
         from mcp.types import ImageContent, TextContent
 
@@ -264,6 +266,7 @@ def _build_server():
                 "width": width,
                 "height": height,
                 "seed": seed,
+                "cfg_scale": cfg_scale,
             },
         )
         # El backend devuelve un data URL ("data:image/png;base64,<...>"); ImageContent

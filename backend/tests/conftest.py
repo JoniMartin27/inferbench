@@ -39,6 +39,9 @@ import pytest
 _DIR_ARNES = Path(tempfile.mkdtemp(prefix="inferbench-tests-"))
 os.environ["INFERBENCH_DB_PATH"] = str(_DIR_ARNES / "arnes.sqlite")
 
+# Las runs de mentira no se exportan al lookspan de verdad de quien pase la batería.
+os.environ.pop("LOOKSPAN_ENDPOINT", None)
+
 import db as _db  # noqa: E402  (el orden es load-bearing: el entorno va primero)
 
 

@@ -19,6 +19,13 @@ ROOT = Path(SPECPATH).resolve()
 # versión en el bundle (si no, main.py caería al fallback "0.0.0+dev").
 _pkg_metadata = copy_metadata("inferbench-backend")
 
+# Biblioteca estándar que el código de un modelo puede importar. PyInstaller solo empaqueta
+# lo que importa la app: sin esto, una solución correcta con `import bisect` sacaría 0.
+_STDLIB_SANDBOX = """abc array bisect calendar cmath collections contextlib copy csv dataclasses
+datetime decimal difflib doctest enum fractions functools graphlib heapq io itertools json math
+numbers operator pprint queue random re statistics string struct textwrap threading time timeit
+traceback types typing unicodedata unittest uuid zoneinfo""".split()
+
 a = Analysis(
     ["main.py"],
     pathex=[str(ROOT)],
@@ -53,10 +60,13 @@ a = Analysis(
         "pynvml",
         "docker",
         "sse_starlette",
+        *_STDLIB_SANDBOX,
     ],
     hookspath=[],
     hooksconfig={},
-    runtime_hooks=[],
+    # `--sandbox-exec`: el scorer de código relanza este binario para ejecutar la respuesta
+    # del modelo (ver core/bench/code_exec.py).
+    runtime_hooks=[str(ROOT / "pyi_sandbox_hook.py")],
     excludes=[],
     noarchive=False,
 )

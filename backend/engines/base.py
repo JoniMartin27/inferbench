@@ -41,20 +41,24 @@ class StartRequest(BaseModel):
     extra_env: dict[str, str] = Field(default_factory=dict)
 
 
-def _docker_hf_cache() -> Path:
-    """Directorio host del caché HF que comparten los contenedores (persistente)."""
+def _docker_cache(nombre: str) -> Path:
+    """Directorio del host donde los contenedores guardan los modelos (persistente)."""
     base = (
         Path(os.environ["APPDATA"]) / "InferBench"
         if os.name == "nt" and os.environ.get("APPDATA")
         else Path.home() / ".inferbench"
     )
-    d = base / "docker-hf-cache"
+    d = base / nombre
     d.mkdir(parents=True, exist_ok=True)
     return d
 
 
 class Engine(ABC):
     meta: EngineMeta
+    # Dónde guarda la imagen los modelos que descarga. Si no se monta justo ahí, los vuelve a
+    # bajar en cada arranque, porque `stop()` borra el contenedor.
+    docker_cache_dir = "/root/.cache/huggingface"
+    docker_cache_name = "docker-hf-cache"
 
     def __init__(self, meta: EngineMeta) -> None:
         self.meta = meta
@@ -77,7 +81,10 @@ class Engine(ABC):
             vols[host_dir] = {"bind": "/models", "mode": "ro"}
         # Caché HF persistente: vLLM/SGLang/TGI descargan el modelo dentro del contenedor;
         # sin este volumen lo re-descargarían en CADA run (lento y puede agotar el timeout).
-        vols[str(_docker_hf_cache())] = {"bind": "/root/.cache/huggingface", "mode": "rw"}
+        vols[str(_docker_cache(self.docker_cache_name))] = {
+            "bind": self.docker_cache_dir,
+            "mode": "rw",
+        }
         return vols
 
     def container_model_path(self, req: StartRequest) -> str | None:
@@ -97,14 +104,14 @@ class Engine(ABC):
         """Resuelve el ejecutable nativo. Los motores con runtime nativo devuelven un
         callable `(progress) -> Path | Awaitable[Path]` (para reportar progreso de
         descarga/instalación); `_start_native` normaliza cualquiera de las tres formas."""
-        raise NotImplementedError(f"{self.meta.id} no tiene runtime nativo")
+        raise NotImplementedError(f"{self.meta.id} has no native runtime")
 
     def resolve_runtime(self, req: StartRequest) -> RuntimeKind:
         wanted = req.runtime or self.meta.default_runtime
         if wanted not in self.meta.runtimes:
             raise ValueError(
-                f"Motor {self.meta.id} no soporta runtime '{wanted}' "
-                f"(soportados: {self.meta.runtimes})"
+                f"Engine {self.meta.id} does not support runtime '{wanted}' "
+                f"(supported: {self.meta.runtimes})"
             )
         return wanted
 
@@ -122,10 +129,10 @@ class Engine(ABC):
 
     def _start_docker(self, req: StartRequest) -> docker_mgr.ContainerStatus:
         if not self.meta.image:
-            raise ValueError(f"Motor {self.meta.id} no tiene imagen Docker")
+            raise ValueError(f"Engine {self.meta.id} has no Docker image")
         port = req.port or self.meta.default_port
         if port is None:
-            raise ValueError(f"Motor {self.meta.id} requiere puerto")
+            raise ValueError(f"Engine {self.meta.id} needs a port")
         # GUARD de seguridad: no arrancar si no queda VRAM suficiente tras reservar el
         # margen del display → evita saturar la GPU y congelar la pantalla. Surfacea error.
         if req.gpu:
@@ -141,7 +148,9 @@ class Engine(ABC):
         # El contenedor escucha en `port` (build_command usa req.port or default_port);
         # publicar host:port → container:port. Clavarlo a default_port dejaba el motor
         # inalcanzable si el llamador pasaba un req.port distinto.
-        ports = {f"{port}/tcp": port}
+        # Solo en loopback (o donde diga INFERBENCH_ENGINE_HOST): Docker publica en todas las
+        # interfaces por defecto y estos motores no piden contraseña.
+        ports = {f"{port}/tcp": (native_runtime.engine_host(), port)}
         # Un comando vacío ([]) significa "usa el CMD por defecto de la imagen" (p.ej. el
         # contenedor de Ollama arranca su daemon solo). Pasar [] a docker-py SOBREESCRIBE el
         # CMD con nada → contenedor inútil. Lo convertimos a None para respetar el default.
@@ -167,10 +176,11 @@ class Engine(ABC):
             if hasattr(exe, "__await__"):
                 exe = await exe
         port = req.port or self.meta.default_port
-        return native_runtime.start(
+        return await asyncio.to_thread(
+            native_runtime.start,
             self.meta.id,
             exe=exe,
-            args=self.native_args(req),
+            args=await asyncio.to_thread(self.native_args, req),
             env=self.build_environment(req),
             port=port,
         )

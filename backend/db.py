@@ -67,7 +67,9 @@ class BenchmarkRun(SQLModel, table=True):
     hw_json: str
     opts_json: str
     notes: str = ""
-    status: str = "running"  # running | done | error
+    # running | done | error | cancelled (la paró el usuario) | interrupted (murió el backend)
+    status: str = "running"
+    error: str = ""  # por qué falló, cuando status == "error"
 
 
 class BenchmarkResult(SQLModel, table=True):
@@ -122,15 +124,18 @@ _RESULT_MIGRATIONS = [
     ("prompt_version", "INTEGER"),
     ("scorer", "VARCHAR"),
 ]
+_RUN_MIGRATIONS = [("error", "VARCHAR NOT NULL DEFAULT ''")]
 
 
 def _migrate() -> None:
-    """Migración aditiva no destructiva: añade columnas nuevas a benchmark_results si faltan."""
+    """Migración aditiva no destructiva: añade las columnas nuevas que falten."""
+    tablas = {"benchmark_results": _RESULT_MIGRATIONS, "benchmark_runs": _RUN_MIGRATIONS}
     with _engine.begin() as conn:
-        existing = {row[1] for row in conn.execute(text("PRAGMA table_info(benchmark_results)"))}
-        for col, sqltype in _RESULT_MIGRATIONS:
-            if col not in existing:
-                conn.execute(text(f"ALTER TABLE benchmark_results ADD COLUMN {col} {sqltype}"))
+        for tabla, columnas in tablas.items():
+            existing = {row[1] for row in conn.execute(text(f"PRAGMA table_info({tabla})"))}
+            for col, sqltype in columnas:
+                if col not in existing:
+                    conn.execute(text(f"ALTER TABLE {tabla} ADD COLUMN {col} {sqltype}"))
 
 
 def _runs_con_resultados_completos(conn, estado: str) -> list[str]:

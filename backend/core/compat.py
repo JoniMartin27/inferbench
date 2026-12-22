@@ -19,7 +19,11 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from .hardware import HardwareInfo
 from .models_catalog import Model
+
+# VRAM que gasta el motor aparte de pesos y KV (contexto, buffers de cómputo).
+OVERHEAD_GB = 0.6
 
 CompatStatus = Literal["api", "ok", "moe", "partial", "cpu", "disk", "fail", "nofile"]
 
@@ -201,6 +205,18 @@ class HardwareSnapshot(BaseModel):
 
     vram_gb: float
     ram_gb: float
+    # Memoria unificada (Apple Silicon): la VRAM es un trozo de la RAM, no memoria aparte.
+    unified: bool = False
+
+    @classmethod
+    def from_hardware(cls, hw: HardwareInfo) -> HardwareSnapshot:
+        """Forma recomendada de crearlo: conserva si la memoria es unificada."""
+        return cls(vram_gb=hw.primary_vram_gb, ram_gb=hw.ram_gb, unified=hw.unified_memory)
+
+    def capacity_gb(self, ram_fraction: float) -> float:
+        """VRAM + la fracción de RAM utilizable, sin contar dos veces la memoria unificada."""
+        ram = self.ram_gb * ram_fraction
+        return max(self.vram_gb, ram) if self.unified else self.vram_gb + ram
 
 
 class EngineOpts(BaseModel):
@@ -277,11 +293,29 @@ def moe_shared_gb(model: Model, model_size_gb: float) -> float:
     return _active_ratio(model) * model_size_gb * 0.4 + 1.2
 
 
-def moe_weights_vram_gb(model: Model, model_size_gb: float) -> float:
+def moe_weights_vram_gb(
+    model: Model,
+    model_size_gb: float,
+    moe_offload: int | bool | None = None,
+    ngl: int | None = None,
+) -> float:
     """VRAM que ocupan los pesos en GPU de un MoE con --n-cpu-moe activo (sin el
     factor 0.4 de `moe_shared_gb`: aquí se usa para dimensionar ngl/contexto, no
-    el check de compatibilidad). + margen fijo de 1.2 GB."""
-    return _active_ratio(model) * model_size_gb + 1.2
+    el check de compatibilidad). + margen fijo de 1.2 GB.
+
+    `moe_offload` = capas cuyos expertos van a CPU; `None` o `True` = todas. llama.cpp
+    descarga los expertos de las PRIMERAS capas y sube a GPU las ÚLTIMAS `ngl`, así que
+    los expertos que se quedan en GPU son los de las capas que cumplen ambas cosas.
+    """
+    n_layer = model.n_layer or 32
+    en_gpu = n_layer if ngl is None else max(0, min(ngl, n_layer))
+    if moe_offload is None or moe_offload is True:
+        expertos_gpu = 0
+    else:
+        expertos_gpu = min(en_gpu, max(0, n_layer - int(moe_offload)))
+    activo = _active_ratio(model)
+    por_capa = model_size_gb / n_layer
+    return por_capa * (activo * en_gpu + (1.0 - activo) * expertos_gpu) + 1.2
 
 
 def check_compat(
@@ -298,27 +332,27 @@ def check_compat(
     model_size = get_model_size_gb(model, opts.quant)
     kv_per_tok = get_kv_per_token_gb(model, opts.kv_cache)
     kv_overhead = opts.context_len * kv_per_tok
-    total = model_size + kv_overhead + 0.6
+    total = model_size + kv_overhead + OVERHEAD_GB
 
     # Caso especial MoE con --n-cpu-moe
     if model.is_moe and opts.moe_offload and engine_id == "llamacpp" and hw.vram_gb > 0:
         # Para MoE, lo que sí debe caber en VRAM es la "shared+gating" + atención + KV.
         shared = moe_shared_gb(model, model_size)
         if shared + kv_overhead <= hw.vram_gb:
-            if total <= hw.vram_gb + hw.ram_gb * 0.8:
+            if total <= hw.capacity_gb(0.8):
                 return "moe"
             # Fits in VRAM (working set) pero modelo necesita disco
             return "disk"
 
     if total <= hw.vram_gb:
         return "ok"
-    if hw.vram_gb > 0 and total <= hw.vram_gb + hw.ram_gb * 0.8:
+    if hw.vram_gb > 0 and total <= hw.capacity_gb(0.8):
         return "partial"
     if total <= hw.ram_gb * 0.8:
         return "cpu"
     # Disco fallback: si la "working set" cabe (tipo MoE shared+kv) o el modelo
     # < 3× capacidad combinada, mmap puede pagear desde disco con tps muy bajo.
-    combined = hw.vram_gb + hw.ram_gb
+    combined = hw.capacity_gb(1.0)
     if model.is_moe and engine_id == "llamacpp":
         # Para MoE incluso sin moe_offload explícito, mmap permite usar disco
         shared = moe_shared_gb(model, model_size)
@@ -344,11 +378,15 @@ def compute_max_context(
     kv_per_tok = get_kv_per_token_gb(model, opts.kv_cache)
 
     if model.is_moe and opts.moe_offload and engine_id == "llamacpp":
-        avail = hw.vram_gb - moe_weights_vram_gb(model, model_size) - 0.4
+        # Los expertos que NO se descargan siguen ocupando VRAM: contarlos.
+        pesos = moe_weights_vram_gb(model, model_size, opts.moe_offload)
+        avail = hw.vram_gb - pesos - OVERHEAD_GB
     elif model_size <= hw.vram_gb:
-        avail = hw.vram_gb - model_size - 0.4
+        # Mismo margen que el reparto de capas: con uno menor, el contexto «máximo» no
+        # cabía entero y el plan salía «ok» pero con capas fuera de la GPU.
+        avail = hw.vram_gb - model_size - OVERHEAD_GB
     else:
-        avail = (hw.vram_gb + hw.ram_gb * 0.7) - model_size - 0.8
+        avail = hw.capacity_gb(0.7) - model_size - 0.8
 
     if avail <= 0.3:
         # Acotar a max_ctx: modelos pequeños (embeddings, 512–2048) fallarían al

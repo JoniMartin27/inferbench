@@ -19,6 +19,7 @@ except ImportError:  # docker SDK no instalado
 
 
 CONTAINER_PREFIX = "inferbench-"
+_STARTED: set[str] = set()  # motores cuyo contenedor ha arrancado este proceso
 
 
 class DockerUnavailableError(RuntimeError):
@@ -48,7 +49,7 @@ def _client():
     """
     global _client_cache
     if docker is None:
-        raise DockerUnavailableError("docker SDK no instalado")
+        raise DockerUnavailableError("Docker SDK not installed")
     with _client_lock:
         if _client_cache is not None:
             return _client_cache
@@ -56,7 +57,7 @@ def _client():
             client = docker.from_env()
             client.ping()
         except Exception as e:
-            raise DockerUnavailableError(f"Docker daemon no accesible: {e}") from e
+            raise DockerUnavailableError(f"Docker daemon not reachable: {e}") from e
         _client_cache = client
         return client
 
@@ -222,7 +223,7 @@ def start(
     image: str,
     *,
     command: list[str] | None = None,
-    ports: dict[str, int] | None = None,
+    ports: dict[str, int | tuple[str, int]] | None = None,
     environment: dict[str, str] | None = None,
     volumes: dict[str, dict[str, str]] | None = None,
     gpu: bool = True,
@@ -268,6 +269,15 @@ def start(
         restart_policy={"Name": "no"},
     )
     got_gpu = gpu
+
+    def _quitar_a_medias() -> None:
+        # `run` crea y luego arranca: si falla lo segundo, el contenedor ya existe y el
+        # siguiente intento con el mismo nombre chocaría con él (409).
+        try:
+            c.containers.get(name).remove(force=True)
+        except Exception:  # noqa: BLE001 - no llegó a crearse
+            pass
+
     try:
         cnt = c.containers.run(device_requests=device_requests, **run_kwargs)
     except APIError as e:
@@ -280,9 +290,12 @@ def start(
                 f"(el motor podría no funcionar bien sin flags de CPU dedicados)"
             )
             got_gpu = False
+            _quitar_a_medias()
             cnt = c.containers.run(**run_kwargs)
         else:
+            _quitar_a_medias()
             raise
+    _STARTED.add(engine_id)
     cnt.reload()
     invalidate_containers()  # el estado acaba de cambiar: la instantánea ya no vale
     return ContainerStatus(
@@ -295,9 +308,19 @@ def start(
     )
 
 
+def stop_all() -> None:
+    """Para los contenedores que ha arrancado este proceso (al cerrar la app)."""
+    for engine_id in list(_STARTED):
+        try:
+            stop(engine_id)
+        except Exception as e:  # noqa: BLE001 - al cerrar hay que intentarlo con todos
+            logger.warning(f"no se pudo parar {engine_id}: {e}")
+
+
 def stop(engine_id: str, *, remove: bool = True, timeout: int = 10) -> ContainerStatus:
     name = container_name(engine_id)
     c = _client()
+    _STARTED.discard(engine_id)
     try:
         cnt = c.containers.get(name)
     except NotFound:

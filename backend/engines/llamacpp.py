@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from core import binary_manager
+from core import binary_manager, native_runtime
 
 from .base import Engine, EngineMeta, ProgressCb, StartRequest
 
@@ -17,7 +17,7 @@ class LlamaCppEngine(Engine):
                 name="llama.cpp",
                 type="local",
                 default_port=8080,
-                image="ghcr.io/ggerganov/llama.cpp:server-cuda",
+                image="ghcr.io/ggml-org/llama.cpp:server-cuda",
                 optimizable=True,
                 # Texto en inglés: es el FALLBACK de la UI (que traduce por
                 # `engines.description.<id>`) y lo que ven los consumidores de la API.
@@ -29,15 +29,24 @@ class LlamaCppEngine(Engine):
 
     def build_command(self, req: StartRequest) -> list[str]:
         """Comando para Docker (modelo en /models)."""
-        return self._common_args(req, model_path=self.container_model_path(req))
+        return self._common_args(
+            req, model_path=self.container_model_path(req), host="0.0.0.0", exe=None
+        )
 
     def native_args(self, req: StartRequest) -> list[str]:
         """Args para subprocess nativo (modelo en ruta del host)."""
-        return self._common_args(req, model_path=self.native_model_path(req))
+        return self._common_args(
+            req,
+            model_path=self.native_model_path(req),
+            host=native_runtime.engine_host(),
+            exe=binary_manager.llamacpp_binary_path(),
+        )
 
-    def _common_args(self, req: StartRequest, *, model_path: str | None) -> list[str]:
+    def _common_args(
+        self, req: StartRequest, *, model_path: str | None, host: str, exe: Path | None
+    ) -> list[str]:
         opts = req.engine_opts or {}
-        cmd: list[str] = ["--host", "0.0.0.0", "--port", str(req.port or self.meta.default_port)]
+        cmd: list[str] = ["--host", host, "--port", str(req.port or self.meta.default_port)]
 
         if model_path:
             cmd += ["-m", model_path]
@@ -68,10 +77,11 @@ class LlamaCppEngine(Engine):
         if n_cpu_moe:
             cmd += ["--n-cpu-moe", str(int(n_cpu_moe))]
 
-        if opts.get("noMmap") or opts.get("no_mmap"):
-            cmd += ["--no-mmap"]
-        if opts.get("mlock"):
-            cmd += ["--mlock"]
+        cmd += native_runtime.memory_flags(
+            exe,
+            mlock=bool(opts.get("mlock")),
+            no_mmap=bool(opts.get("noMmap") or opts.get("no_mmap")),
+        )
         if opts.get("flashAttn") or opts.get("flash_attn") or kv_quantized:
             cmd += ["-fa", "on"]
 

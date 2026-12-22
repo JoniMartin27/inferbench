@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from core import binary_manager
+from core import binary_manager, native_runtime
 
 from .base import Engine, EngineMeta, ProgressCb, StartRequest
 
@@ -59,9 +59,12 @@ class StableDiffusionEngine(Engine):
         """
         opts = req.engine_opts or {}
         port = req.port or self.meta.default_port
-        # Bind a 0.0.0.0 para que el proxy del backend (127.0.0.1) lo alcance; el middleware
-        # anti-DNS-rebinding del propio FastAPI sigue protegiendo la superficie pública.
-        cmd: list[str] = ["--listen-ip", "0.0.0.0", "--listen-port", str(int(port))]
+        cmd: list[str] = [
+            "--listen-ip",
+            native_runtime.engine_host(),
+            "--listen-port",
+            str(int(port)),
+        ]
 
         diffusion_model = opts.get("diffusion_model") or opts.get("diffusionModel")
         model_path = opts.get("model") or req.model_path

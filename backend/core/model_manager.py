@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import os
 import re
+import threading
+import weakref
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Awaitable, Callable
+from typing import Any, Awaitable, Callable, Coroutine
 
 import httpx
 from loguru import logger
@@ -27,8 +32,13 @@ _EXISTS_CACHE_TTL = timedelta(minutes=20)
 
 # Descargas resilientes: reintentos con backoff exponencial. Las descargas de
 # GGUF pueden ser de decenas de GB; un corte de red no debe tirar todo el trabajo.
-_MAX_DL_RETRIES = 4
-_DL_BACKOFF_BASE = 1.5  # segundos → 1.5, 3, 6 entre reintentos
+# El contador vuelve a cero cada vez que un intento avanza: solo se agota si la red lleva
+# unos dos minutos y medio sin dar un byte.
+_MAX_DL_RETRIES = 8
+_DL_BACKOFF_BASE = 1.5  # segundos: 1.5, 3, 6, 12, 24, 48, 60 entre reintentos
+_DL_BACKOFF_MAX = 60.0
+# Sin timeout de lectura, una conexión muerta dejaba la descarga colgada para siempre.
+_DL_TIMEOUT = httpx.Timeout(60.0, connect=30.0)
 _NET_SEMAPHORE: asyncio.Semaphore | None = None  # inicializado lazy (necesita loop)
 
 
@@ -127,7 +137,7 @@ def _repo_dir(model: Model) -> Path:
 
 def _model_file(model: Model, quant: str) -> Path:
     if not model.hf_gguf:
-        raise RuntimeError(f"Modelo {model.id} no tiene fuente HF GGUF configurada")
+        raise RuntimeError(f"Model {model.id} has no HF GGUF source configured")
     return _repo_dir(model) / model.hf_gguf.file_template.format(quant=quant)
 
 
@@ -250,6 +260,261 @@ def gguf_installed(model: Model, quant: str) -> bool:
     return _model_file(model, quant).exists()
 
 
+# ---------------------------------------------------------------------------
+# Piezas de concurrencia compartidas con binary_manager y ollama_manager
+# ---------------------------------------------------------------------------
+
+# Un asyncio.Lock queda atado al loop en el que alguien espera por él: se guarda uno por
+# loop y por ruta, y desaparecen con su loop.
+_path_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Lock]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def path_lock(path: Path) -> asyncio.Lock:
+    """Lock del loop actual para `path`: dos tareas nunca escriben el mismo destino a la vez."""
+    locks = _path_locks.setdefault(asyncio.get_running_loop(), {})
+    return locks.setdefault(os.path.normcase(os.path.abspath(path)), asyncio.Lock())
+
+
+async def run_cancellable(
+    coro: Coroutine[Any, Any, Any], cancel_event: asyncio.Event | None, message: str
+) -> Any:
+    """Ejecuta `coro` y la corta en cuanto se active `cancel_event`, aunque esté parada.
+
+    Comprobar el evento al llegar cada trozo no sirve si no llega ninguno. Lanza
+    CancelledError(message), igual que hacía la comprobación por trozo.
+    """
+    if cancel_event is None:
+        return await coro
+    work = asyncio.ensure_future(coro)
+    watch = asyncio.ensure_future(cancel_event.wait())
+    try:
+        await asyncio.wait({work, watch}, return_when=asyncio.FIRST_COMPLETED)
+        if not work.done():
+            raise asyncio.CancelledError(message)
+        return work.result()
+    finally:
+        watch.cancel()
+        if not work.done():
+            work.cancel()
+        # Esperar a que suelte ficheros y locks antes de volver.
+        await asyncio.gather(work, watch, return_exceptions=True)
+
+
+async def run_in_thread(fn: Callable[..., Any], *args: Any) -> Any:
+    """`fn(stop, *args)` en un hilo. Al cancelar activa `stop` y espera a que el hilo acabe.
+
+    Sin esa espera, el hilo seguiría con ficheros abiertos que el llamante ya da por libres
+    (en Windows no se podrían ni borrar ni renombrar).
+    """
+    stop = threading.Event()
+    task = asyncio.ensure_future(asyncio.to_thread(fn, stop, *args))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        stop.set()
+        await asyncio.gather(task, return_exceptions=True)
+        raise
+
+
+# ---------------------------------------------------------------------------
+# Descarga con reanudación e integridad
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _RemoteFile:
+    """Identidad del fichero remoto. Se guarda junto al `.part` para saber de qué es."""
+
+    size: int = 0
+    etag: str = ""
+    sha256: str | None = None
+
+    def same_as(self, other: _RemoteFile) -> bool:
+        if self.sha256 and other.sha256:
+            return self.sha256 == other.sha256
+        return self.size == other.size and self.etag == other.etag
+
+
+class _RemoteChanged(Exception):
+    """El servidor no sirve la continuación de lo que ya hay en el `.part`."""
+
+
+def _remote_from(resp: httpx.Response) -> _RemoteFile:
+    """Tamaño, ETag y sha256 de una respuesta completa (HEAD, o GET sin Range).
+
+    HF da el sha256 en `x-linked-etag`, pero solo en la redirección de huggingface.co: la
+    respuesta final es del CDN y su ETag es otro hash. Por eso se mira toda la cadena.
+    """
+    size = int(resp.headers.get("content-length") or 0)
+    return _RemoteFile(size, resp.headers.get("etag", ""), _linked_sha256(resp))
+
+
+def _linked_sha256(resp: httpx.Response) -> str | None:
+    for r in (*resp.history, resp):
+        value = r.headers.get("x-linked-etag", "").removeprefix("W/").strip('"').lower()
+        if re.fullmatch(r"[0-9a-f]{64}", value):
+            return value
+    return None
+
+
+def _is_transient(err: Exception) -> bool:
+    """Errores que merece la pena reintentar: red, 5xx, 408 y 429."""
+    if isinstance(err, httpx.HTTPStatusError):
+        code = err.response.status_code
+        return code >= 500 or code in (408, 429)
+    return isinstance(err, (httpx.TransportError, _RemoteChanged))
+
+
+class _Retries:
+    """Cuenta fallos seguidos y espera con backoff exponencial entre ellos."""
+
+    def __init__(self, label: str, progress: ProgressCb, meta: dict) -> None:
+        self.label, self.progress, self.meta = label, progress, meta
+        self.failures = 0
+
+    async def wait(self, err: Exception) -> None:
+        """Espera antes del siguiente intento, o lanza RuntimeError si no quedan."""
+        self.failures += 1
+        reason = str(err) or type(err).__name__  # los timeouts de httpx no traen texto
+        if self.failures >= _MAX_DL_RETRIES:
+            raise RuntimeError(
+                f"Could not download {self.label} after {self.failures} attempts: {reason}. "
+                "Anything already downloaded is kept and will be resumed next time."
+            ) from err
+        delay = min(_DL_BACKOFF_BASE * 2 ** (self.failures - 1), _DL_BACKOFF_MAX)
+        logger.warning(
+            f"Descarga de {self.label} falló ({self.failures}/{_MAX_DL_RETRIES}): "
+            f"{reason}. Reintento en {delay:.0f}s"
+        )
+        if self.progress:
+            await self.progress(
+                {
+                    "phase": "model.retry",
+                    "attempt": self.failures,
+                    "max": _MAX_DL_RETRIES,
+                    "delay": delay,
+                    **self.meta,
+                }
+            )
+        await asyncio.sleep(delay)
+
+
+def _file_size(path: Path) -> int:
+    return path.stat().st_size if path.exists() else 0
+
+
+def _part_meta_path(part: Path) -> Path:
+    return part.with_name(part.name + ".meta")
+
+
+def _read_part_meta(part: Path) -> _RemoteFile | None:
+    try:
+        return _RemoteFile(**json.loads(_part_meta_path(part).read_text("utf-8")))
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _write_part_meta(part: Path, remote: _RemoteFile) -> None:
+    _part_meta_path(part).write_text(json.dumps(asdict(remote)), "utf-8")
+
+
+def _discard_part(part: Path) -> None:
+    part.unlink(missing_ok=True)
+    _part_meta_path(part).unlink(missing_ok=True)
+
+
+def _part_is_usable(part: Path, remote: _RemoteFile) -> bool:
+    """¿El `.part` que hay en disco es de este mismo fichero remoto?"""
+    size = _file_size(part)
+    if remote.size and size > remote.size:
+        return False
+    saved = _read_part_meta(part)
+    if saved is not None:
+        return saved.same_as(remote)
+    # `.part` de una versión anterior, sin identidad: solo si el sha256 final lo va a
+    # comprobar, o si ya tiene el tamaño exacto.
+    return remote.sha256 is not None or (remote.size > 0 and size == remote.size)
+
+
+def _sha256_file(stop: threading.Event, path: Path) -> str:
+    hasher = hashlib.sha256()
+    with open(path, "rb") as f:
+        while not stop.is_set() and (chunk := f.read(4 * 1024 * 1024)):
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+
+async def _head_with_retries(
+    client: httpx.AsyncClient, url: str, retries: _Retries, not_found_msg: str | None
+) -> _RemoteFile:
+    while True:
+        try:
+            head = await client.head(url)
+            # 401/403/404 = archivo inexistente en HF: permanente, no se reintenta.
+            if head.status_code in (401, 403, 404):
+                raise RuntimeError(
+                    not_found_msg
+                    or f"{retries.label} unavailable (HTTP {head.status_code}) at {url}"
+                )
+            head.raise_for_status()
+            return _remote_from(head)
+        except httpx.HTTPError as e:
+            if not _is_transient(e):
+                raise RuntimeError(f"Could not reach {url}: {e}") from e
+            await retries.wait(e)
+
+
+async def _fetch_into_part(
+    client: httpx.AsyncClient,
+    url: str,
+    part: Path,
+    remote: _RemoteFile,
+    on_bytes: Callable[[int, int], Awaitable[None]],
+) -> _RemoteFile:
+    """Un intento de GET, continuando el `.part` si lo hay. Devuelve la identidad servida."""
+    have = _file_size(part)
+    headers = {}
+    if have:
+        headers["Range"] = f"bytes={have}-"
+        if remote.etag and not remote.etag.startswith("W/"):
+            headers["If-Range"] = remote.etag
+
+    async with client.stream("GET", url, headers=headers) as resp:
+        if resp.status_code == 416:
+            raise _RemoteChanged("the server rejected the resume position")
+        resp.raise_for_status()
+        if resp.status_code == 206:
+            # El CDN de HF ignora If-Range (responde 206 aunque el ETag no case), así que
+            # la identidad y la posición se comprueban también aquí.
+            sha, etag = _linked_sha256(resp), resp.headers.get("etag", "")
+            if sha and remote.sha256:
+                changed = sha != remote.sha256
+            else:
+                changed = bool(etag and remote.etag) and etag != remote.etag
+            start = re.match(r"bytes (\d+)-", resp.headers.get("content-range", ""))
+            if changed or not start or int(start.group(1)) != have:
+                raise _RemoteChanged("the remote file changed during the download")
+        else:
+            # 200: llega entero desde el principio. Si no es el del HEAD, manda este, salvo
+            # que eso supusiera perder el sha256 con el que comprobarlo.
+            have = 0
+            served = _remote_from(resp)
+            keeps_sha = served.sha256 or not remote.sha256
+            if served.size and keeps_sha and not served.same_as(remote):
+                remote = served
+            _discard_part(part)
+        _write_part_meta(part, remote)
+        with open(part, "ab") as f:
+            # Sin chunk_size: httpx acumularía hasta 1 MB que se perdería en cada corte.
+            async for chunk in resp.aiter_bytes():
+                f.write(chunk)
+                have += len(chunk)
+                await on_bytes(have, remote.size)
+    return remote
+
+
 async def _download_resilient(
     url: str,
     target: Path,
@@ -260,127 +525,126 @@ async def _download_resilient(
     progress_meta: dict | None = None,
     not_found_msg: str | None = None,
 ) -> Path:
-    """Descarga `url` → `target` con reintentos+backoff y reanudación vía Range.
+    """Descarga `url` → `target` con reintentos+backoff, reanudación e integridad.
 
-    Núcleo compartido por `ensure_gguf` y `ensure_mmproj`. Idempotente (si `target`
-    existe, no hace nada). Conserva el `.part` al cancelar (permite reanudar) y lo
-    elimina al agotar reintentos. `progress_meta` se mezcla en los eventos (p.ej. el
+    Núcleo compartido por todos los `ensure_*`. Idempotente (si `target` existe, no hace
+    nada). El `.part` se conserva al cancelar y ante cualquier error de red; solo se borra
+    si no corresponde al fichero remoto. `progress_meta` se mezcla en los eventos (p.ej. el
     id del modelo); `not_found_msg` personaliza el error de 401/403/404.
     """
     if target.exists():
         return target
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_suffix(target.suffix + ".part")
-    meta = progress_meta or {}
-    filename = target.name
+    return await run_cancellable(
+        _download_locked(url, target, progress, label, progress_meta or {}, not_found_msg),
+        cancel_event,
+        f"Download of {target.name} cancelled by the user",
+    )
 
-    async with httpx.AsyncClient(
-        timeout=httpx.Timeout(None, connect=30.0), follow_redirects=True
-    ) as client:
-        # HEAD para tamaño y validar 200. 401/403/404 = archivo inexistente en HF
-        # (errores permanentes → no se reintentan).
-        head = await client.head(url)
-        if head.status_code in (401, 403, 404):
-            raise RuntimeError(
-                not_found_msg or f"{label} unavailable (HTTP {head.status_code}) at {url}"
-            )
-        head.raise_for_status()
-        total = int(head.headers.get("content-length", 0))
-        accept_ranges = head.headers.get("accept-ranges", "").lower() == "bytes"
 
+async def _download_locked(
+    url: str,
+    target: Path,
+    progress: ProgressCb,
+    label: str,
+    meta: dict,
+    not_found_msg: str | None,
+) -> Path:
+    async with path_lock(target):
+        if target.exists():  # lo bajó otra tarea mientras esperábamos el lock
+            return target
+        target.parent.mkdir(parents=True, exist_ok=True)
+        part = target.with_suffix(target.suffix + ".part")
+        # identity: con gzip, content-length y los offsets de Range no serían los del fichero.
+        async with httpx.AsyncClient(
+            timeout=_DL_TIMEOUT, follow_redirects=True, headers={"Accept-Encoding": "identity"}
+        ) as client:
+            remote = await _download_part(client, url, part, progress, label, meta, not_found_msg)
+        await _verify_part(part, remote, target.name, progress, meta)
+        os.replace(part, target)
+        _part_meta_path(part).unlink(missing_ok=True)
         if progress:
-            await progress(
-                {
-                    "phase": "model.download",
-                    "name": filename,
-                    "size": total,
-                    "downloaded": 0,
-                    "pct": 0,
-                    **meta,
-                }
-            )
+            await progress({"phase": "model.ready", "path": str(target), **meta})
+        return target
 
-        last_err: Exception | None = None
-        for attempt in range(_MAX_DL_RETRIES):
-            # Reanudar desde el .part parcial si el servidor soporta Range.
-            resume_from = tmp.stat().st_size if (accept_ranges and tmp.exists()) else 0
-            if total and resume_from >= total:
-                resume_from = 0  # .part corrupto/sobredimensionado → reempezar
-            headers = {"Range": f"bytes={resume_from}-"} if resume_from else {}
-            mode = "ab" if resume_from else "wb"
-            downloaded = resume_from
-            try:
-                async with client.stream("GET", url, headers=headers) as resp:
-                    # Si pedimos Range pero el servidor responde 200, ignoró la
-                    # reanudación → reempezamos sobreescribiendo el .part.
-                    if resume_from and resp.status_code == 200:
-                        mode, downloaded = "wb", 0
-                    resp.raise_for_status()
-                    last_pct = -1.0
-                    with open(tmp, mode) as f:
-                        async for chunk in resp.aiter_bytes(chunk_size=1024 * 1024):
-                            if cancel_event is not None and cancel_event.is_set():
-                                raise asyncio.CancelledError(
-                                    f"Descarga de {filename} cancelada por el usuario"
-                                )
-                            f.write(chunk)
-                            downloaded += len(chunk)
-                            if progress and total:
-                                pct = round(downloaded / total * 100, 1)
-                                if pct - last_pct >= 0.5:
-                                    await progress(
-                                        {
-                                            "phase": "model.download",
-                                            "downloaded": downloaded,
-                                            "size": total,
-                                            "pct": pct,
-                                            **meta,
-                                        }
-                                    )
-                                    last_pct = pct
-                # Validar que la descarga está completa antes del rename atómico.
-                if total and tmp.stat().st_size < total:
-                    raise httpx.RemoteProtocolError(
-                        f"descarga incompleta: {tmp.stat().st_size}/{total} bytes"
-                    )
-                tmp.rename(target)
-                if progress:
-                    await progress({"phase": "model.ready", "path": str(target), **meta})
-                return target
-            except asyncio.CancelledError:
-                raise  # cancelación del usuario: conservar .part para reanudar
-            except httpx.HTTPStatusError as e:
-                code = e.response.status_code
-                if code < 500 and code != 429:  # 4xx (salvo 429) son permanentes
-                    tmp.unlink(missing_ok=True)
-                    raise RuntimeError(f"Download of {filename} failed with HTTP {code}") from e
-                last_err = e
-            except httpx.TransportError as e:
-                last_err = e
 
-            if attempt < _MAX_DL_RETRIES - 1:
-                delay = _DL_BACKOFF_BASE * (2**attempt)
-                logger.warning(
-                    f"Descarga de {filename} falló (intento {attempt + 1}/{_MAX_DL_RETRIES}): "
-                    f"{last_err}. Reintento en {delay:.0f}s"
-                )
-                if progress:
-                    await progress(
-                        {
-                            "phase": "model.retry",
-                            "attempt": attempt + 1,
-                            "max": _MAX_DL_RETRIES,
-                            "delay": delay,
-                            **meta,
-                        }
-                    )
-                await asyncio.sleep(delay)
+async def _download_part(
+    client: httpx.AsyncClient,
+    url: str,
+    part: Path,
+    progress: ProgressCb,
+    label: str,
+    meta: dict,
+    not_found_msg: str | None,
+) -> _RemoteFile:
+    """Deja el `.part` completo, con los reintentos que hagan falta."""
+    retries = _Retries(label, progress, meta)
+    remote = await _head_with_retries(client, url, retries, not_found_msg)
+    retries.failures = 0
+    if part.exists() and not _part_is_usable(part, remote):
+        _discard_part(part)
 
-        # Agotados los reintentos: limpiar el .part parcial y abortar con error claro.
-        tmp.unlink(missing_ok=True)
+    last_pct = -1.0
+
+    async def on_bytes(done: int, total: int) -> None:
+        nonlocal last_pct
+        if not (progress and total):
+            return
+        pct = round(done / total * 100, 1)
+        if 0 <= pct - last_pct < 0.5:  # si retrocede (empezó de cero) también se avisa
+            return
+        last_pct = pct
+        event = {"phase": "model.download", "downloaded": done, "size": total, "pct": pct}
+        await progress({**event, **meta})
+
+    if progress:
+        name = part.name.removesuffix(".part")
+        event = {"phase": "model.download", "name": name, "size": remote.size}
+        await progress({**event, "downloaded": 0, "pct": 0, **meta})
+
+    # Máximo alcanzado: solo cuenta como avance superarlo. Si no, un servidor que ignora
+    # Range y corta siempre en el mismo punto nos tendría reintentando sin fin.
+    best = _file_size(part)
+    while not (remote.size and _file_size(part) == remote.size):
+        try:
+            remote = await _fetch_into_part(client, url, part, remote, on_bytes)
+            size = _file_size(part)
+            if not remote.size or size == remote.size:
+                break
+            if size > remote.size:
+                _discard_part(part)
+            raise httpx.RemoteProtocolError(f"incomplete download: {size}/{remote.size} bytes")
+        except (httpx.HTTPError, _RemoteChanged) as e:
+            if not _is_transient(e):
+                code = e.response.status_code if isinstance(e, httpx.HTTPStatusError) else None
+                reason = f"HTTP {code}" if code else str(e)
+                raise RuntimeError(f"Download of {label} failed with {reason}") from e
+            if _file_size(part) > best:
+                best = _file_size(part)
+                retries.failures = 0
+            await retries.wait(e)
+            if isinstance(e, _RemoteChanged):
+                _discard_part(part)
+                remote = await _head_with_retries(client, url, retries, not_found_msg)
+    return remote
+
+
+async def _verify_part(
+    part: Path, remote: _RemoteFile, name: str, progress: ProgressCb, meta: dict
+) -> None:
+    """Comprueba el sha256 que publica HF. Sin él, queda la comprobación del tamaño."""
+    if not remote.sha256:
+        return
+    if progress:
+        event = {"phase": "model.verify", "downloaded": remote.size, "size": remote.size}
+        await progress({**event, "pct": 100, **meta})
+    actual = await run_in_thread(_sha256_file, part)
+    if actual != remote.sha256:
+        _discard_part(part)
         raise RuntimeError(
-            f"Could not download {label} after {_MAX_DL_RETRIES} attempts: {last_err}"
+            f"SHA-256 checksum mismatch for {name}: expected {remote.sha256}, got {actual}. "
+            "The corrupt download was deleted; please try again."
         )
+    logger.info(f"Checksum verificado para {name}: sha256:{actual}")
 
 
 async def _ensure_gguf_multipart(
@@ -410,7 +674,7 @@ async def _ensure_gguf_multipart(
             repo_dir / rf,  # preserva el subdir → los shards quedan juntos
             progress,
             cancel_event,
-            label=f"shard {idx}/{len(shards)} de {model.id} {quant}",
+            label=f"shard {idx}/{len(shards)} of {model.id} {quant}",
             progress_meta={"model": model.id, "shard": idx, "shards": len(shards)},
         )
     return repo_dir / shards[0]
@@ -439,14 +703,14 @@ async def ensure_gguf(
     logger.info(f"Descargando GGUF: {url}")
     if progress:
         await progress({"phase": "model.lookup", "model": model.id, "quant": quant, "url": url})
-    not_found = f"Cuantización {quant} no disponible para {model.id} en {repo}."
+    not_found = f"Quantization {quant} is not available for {model.id} in {repo}."
     try:
         return await _download_resilient(
             url,
             target,
             progress,
             cancel_event,
-            label=f"GGUF {quant} de {model.id}",
+            label=f"GGUF {quant} of {model.id}",
             progress_meta={"model": model.id},
             not_found_msg=not_found,
         )
@@ -457,10 +721,10 @@ async def ensure_gguf(
             raise
         quants = await available_quants(model)
         if quants:
-            alts = ", ".join(q for q in quants if q != quant) or "ninguna distinta"
-            hint = f" Cuantizaciones disponibles en el repo: {alts}."
+            alts = ", ".join(q for q in quants if q != quant) or "no others"
+            hint = f" Quantizations available in the repo: {alts}."
         else:
-            hint = " Usa Modelos → Locales para apuntar a un GGUF tuyo."
+            hint = " Use Models → Local to point to your own GGUF."
         raise RuntimeError(not_found + hint) from e
 
 
@@ -509,9 +773,9 @@ async def ensure_single_file(
         target,
         progress,
         cancel_event,
-        label=f"checkpoint de {model.id}",
+        label=f"checkpoint of {model.id}",
         progress_meta={"model": model.id, "kind": "checkpoint"},
-        not_found_msg=f"Checkpoint {fn} no disponible para {model.id} en {repo}.",
+        not_found_msg=f"Checkpoint {fn} is not available for {model.id} in {repo}.",
     )
 
 
@@ -561,9 +825,9 @@ async def ensure_aux(
         target,
         progress,
         cancel_event,
-        label=f"{kind} de {model.id}",
+        label=f"{kind} of {model.id}",
         progress_meta={"model": model.id, "kind": kind},
-        not_found_msg=f"Auxiliar {fn} ({kind}) no disponible para {model.id} en {repo}.",
+        not_found_msg=f"Auxiliary file {fn} ({kind}) is not available for {model.id} in {repo}.",
     )
 
 
@@ -621,6 +885,6 @@ async def ensure_mmproj(
         target,
         progress,
         cancel_event,
-        label=f"mmproj de {model.id}",
+        label=f"mmproj of {model.id}",
         progress_meta={"model": model.id, "kind": "mmproj"},
     )

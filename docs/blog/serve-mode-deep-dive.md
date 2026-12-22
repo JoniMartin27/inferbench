@@ -83,7 +83,7 @@ The tool definitions are identical across both transports; only the connection d
 }
 ```
 
-(The app generates this snippet with the real path under **Serve / MCP → Connect via MCP**.)
+(The app generates this snippet with the real path under **Use → Connect other apps**.)
 
 **HTTP (streamable)** — for clients that speak MCP over HTTP. The backend mounts the MCP app under `/mcp` inside FastAPI itself:
 
@@ -111,4 +111,4 @@ inferbench has a hard rule — **no simulated data outside unit tests**. If an e
 - **Source:** https://github.com/JoniMartin27/inferbench
 - **Full Serve/MCP guide:** [docs/MCP.md](https://github.com/JoniMartin27/inferbench/blob/master/docs/MCP.md)
 
-Open inferbench, flip on Serve mode, point Claude Desktop or Cursor at it, and you've got your own hardware-aware local model broker — text and images — in a few lines of JSON.
+Open inferbench, load a model in **Use**, point Claude Desktop or Cursor at it, and you've got your own hardware-aware local model broker — text and images — in a few lines of JSON.

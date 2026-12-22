@@ -22,16 +22,17 @@
 </p>
 
 <p align="center">
-  <img src="assets/screenshot-home.png" alt="Inicio: qué puede hacer tu equipo, los primeros pasos y los modelos recomendados" width="800">
+  <img src="assets/inferbench-demo.gif" alt="Recorrido por InferBench: qué puede hacer el equipo, la ficha de un modelo, la medición en vivo de dos versiones, cuál gana en qué, y el modelo elegido en una conversación y conectado a otras apps" width="800">
 </p>
 
 <p align="center">
-  <img src="assets/screenshot-model.png" alt="Ficha de un modelo: si funciona en tu equipo y con qué configuración" width="420">
-  <img src="assets/screenshot-compare.png" alt="Comparación de pruebas: qué gana cada una en velocidad, acierto, memoria y espera" width="420">
+  <a href="assets/screenshot-home.png"><img src="assets/screenshot-home.png" alt="Inicio: qué puede hacer tu equipo, los primeros pasos y los modelos recomendados" width="264"></a>
+  <a href="assets/screenshot-model.png"><img src="assets/screenshot-model.png" alt="Ficha de un modelo: si funciona en tu equipo y con qué configuración" width="264"></a>
+  <a href="assets/screenshot-compare.png"><img src="assets/screenshot-compare.png" alt="Comparación de pruebas: qué gana cada una en velocidad, acierto, memoria y espera" width="264"></a>
 </p>
 
 <p align="center">
-  <sub>Capturas de la app en una RTX 3070. Las cifras son de pruebas reales.</sub>
+  <sub>La app en una RTX 3070, en inglés y en español. Las cifras son de pruebas reales. La demo está grabada con otros programas abiertos: se han cortado las esperas y nada va acelerado.</sub>
 </p>
 
 ---

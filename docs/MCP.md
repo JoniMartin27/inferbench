@@ -114,7 +114,7 @@ El backend monta la app MCP HTTP bajo **`/mcp`** dentro del propio FastAPI
 (`mcp.streamable_http_app()`). La URL es:
 
 ```
-http://127.0.0.1:7777/mcp
+http://127.0.0.1:7777/mcp/
 ```
 
 Aquí no hace falta lanzar nada aparte: si InferBench está abierto, el endpoint `/mcp` ya está
@@ -150,7 +150,7 @@ Añade el server `inferbench` apuntando al ejecutable del backend con `--mcp`:
 
 > Ajusta `command` a la ruta real del sidecar `inferbench-backend.exe` en tu instalación
 > (en macOS/Linux, al binario equivalente, sin extensión `.exe`). La forma más cómoda de
-> obtener el snippet exacto es desde la app: **Serve / MCP → Conectar por MCP**, que muestra
+> obtener el snippet exacto es desde la app: **Usar → Conectar otras apps**, que muestra
 > el JSON listo para copiar con la ruta ya rellenada.
 
 Reinicia Claude Desktop. El server `inferbench` y sus tools aparecerán disponibles.
@@ -165,7 +165,7 @@ con el mismo bloque que para Claude Desktop.
 Para clientes que soportan MCP sobre HTTP, apunta a:
 
 ```
-http://127.0.0.1:7777/mcp
+http://127.0.0.1:7777/mcp/
 ```
 
 No requiere `command`/`args`: basta con que InferBench esté abierto.
@@ -209,7 +209,7 @@ las tools no encuentran el backend y devuelven este error.
 ### Las tools no aparecen en Claude Desktop / Cursor
 
 - Verifica que la ruta de `command` apunta al `inferbench-backend.exe` real (cópiala desde
-  **Serve / MCP → Conectar por MCP** en la app).
+  **Usar → Conectar otras apps** en la app).
 - Reinicia el cliente tras editar el JSON de configuración.
 - Comprueba que el JSON es válido (sin comas colgando).
 

@@ -4,7 +4,11 @@ Recursos visuales que enlaza el `README.md` principal.
 
 ## Actuales
 
-- **`inferbench-demo.gif`** — **el hero del `README.md`**. Demo real de la app (**800×500, 39,8 s, 8 fps, 48 colores, 6,0 MB**; regrabada el 2026-08-13). Recorrido: Dashboard → Modelos/Optimizar → **Benchmark en vivo + fila de resultados** → Comparar runs → Serve/MCP con generación de imagen real. Enlazado en el `README.md` dentro de un `<details>` bajo el hero.
+- **`screenshot-home.png`**, **`screenshot-model.png`** y **`screenshot-compare.png`** — las capturas del `README.md`: Inicio, la ficha de un modelo y la comparación de pruebas de la interfaz actual.
+
+Lo que sigue enseña la **interfaz anterior**. Hay que rehacer el guion y `scripts/record-demo.mjs` para volver a grabar la demo; mientras, el `README.md` no la enlaza.
+
+- **`inferbench-demo.gif`** — Demo real de la app (**800×500, 39,8 s, 8 fps, 48 colores, 6,0 MB**; regrabada el 2026-08-13). Recorrido: Dashboard → Modelos/Optimizar → **Benchmark en vivo + fila de resultados** → Comparar runs → Serve/MCP con generación de imagen real.
 - **`inferbench-run.gif`** — clip corto (800×500, ~8 s) centrado en el **panel de ejecución en vivo** del benchmark (arranque del motor + log de fases + tok/s subiendo por SSE). Recorte del tramo de benchmark del GIF de la demo, así que refleja el mismo recorrido actual.
 - **`screenshot-dashboard.png`** — captura estática del Dashboard (fallback si el GIF no carga).
 - **`screenshot-models.png`** — vista Models con el panel de **configuración óptima** abierto (la vista que mejor vende el producto).

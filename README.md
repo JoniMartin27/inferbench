@@ -22,16 +22,16 @@
 </p>
 
 <p align="center">
-  <img src="assets/inferbench-demo.gif" alt="InferBench en acción: hardware detectado, configuración óptima por modelo, benchmark en vivo con TTFT y tok/s reales, comparación de runs Q8 vs Q4 y modelo servido por MCP generando una imagen" width="800">
+  <img src="assets/screenshot-home.png" alt="Inicio: qué puede hacer tu equipo, los primeros pasos y los modelos recomendados" width="800">
 </p>
 
 <p align="center">
-  <sub>Recorrido real del producto en una RTX 3070. Las cifras son de esas ejecuciones, sin editar ni acelerar.</sub>
+  <img src="assets/screenshot-model.png" alt="Ficha de un modelo: si funciona en tu equipo y con qué configuración" width="420">
+  <img src="assets/screenshot-compare.png" alt="Comparación de pruebas: qué gana cada una en velocidad, acierto, memoria y espera" width="420">
 </p>
 
 <p align="center">
-  <img src="assets/screenshot-dashboard.png" alt="Dashboard: hardware detectado y modelos recomendados para tu equipo" width="420">
-  <img src="assets/screenshot-models.png" alt="Catálogo de modelos con compatibilidad por motor y optimización automática" width="420">
+  <sub>Capturas de la app en una RTX 3070. Las cifras son de pruebas reales.</sub>
 </p>
 
 ---
@@ -87,19 +87,19 @@ Coge el instalador para tu sistema desde la [**página de Releases**](https://gi
 - **Escaneo de GGUFs locales**: detecta modelos de LM Studio, Ollama, HF cache, etc., con cuenta de parámetros real leída de la metadata GGUF (independiente del quant)
 - **Visión real (multimodal)**: para modelos de visión (Qwen2-VL, Qwen2.5-VL, MiniCPM-V) descarga el `mmproj`, arranca llama-server con `--mmproj` y benchmarkea un prompt con **imagen real** vía la API de visión OpenAI-compatible. También en **APIs** (gpt-4o, claude) y motores **Docker** (vLLM sirve el modelo de visión) — aunque vLLM con un modelo de visión necesita bastante VRAM (un 2B no entra holgado en 8 GB; en local, llama.cpp es la ruta fiable a poca VRAM)
 - **Optimizador**: dado tu hardware + modelo + motor, calcula la mejor cuantización, KV-cache, contexto máximo, MoE offload, flags
-- **Compresión de KV-cache explicada**: 5 presets (Calidad→Extremo) con qué hace / en qué afecta / qué permite, + tabla de los **modelos más potentes que caben con cada compresión** para tu hardware
+- **Compresión de KV-cache explicada**: 5 presets (Calidad→Extremo) con qué hace / en qué afecta / qué permite, + tabla de los **modelos más potentes que caben con cada compresión** para tu hardware (Modelos → El más grande que cabe)
 - **Evaluación de calidad en 3 modos**: scorer offline basado en referencia (sin GPU/API, corre en cualquier PC), LLM-judge con el motor local, o LLM-judge por API externa. Ver [Calidad](#evaluación-de-calidad)
 - **Modo sweep**: lanza el mismo modelo con N cuantizaciones distintas en cola
 - **Comparación**: selecciona varias runs del historial, ve métricas y gráficos lado a lado
 - **SSE en vivo**: progreso de descargas (con %), TTFT, tok/s actual, log estilo terminal
 - **Descargas resilientes**: GGUFs de decenas de GB con reintentos automáticos (backoff exponencial) y **reanudación** desde el parcial vía cabecera Range si la red se corta
-- **API keys en el keyring del SO**: guarda las claves de OpenAI/Anthropic/OpenRouter/NVIDIA en el gestor de credenciales del sistema (Ajustes → API keys); el benchmark las usa solo, nunca se escriben a disco
+- **API keys en el keyring del SO**: guarda las claves de OpenAI/Anthropic/OpenRouter/NVIDIA en el gestor de credenciales del sistema (Ajustes → Claves de proveedores); el benchmark las usa solo, nunca se escriben a disco
 - **Observabilidad con lookspan** (opt-in): si defines `LOOKSPAN_ENDPOINT`, cada run de benchmark se exporta como un **trace** a [lookspan](https://github.com/JoniMartin27/lookspan) (span raíz + un `llm_call` por prompt con TTFT, tok/s, VRAM y calidad reales). Best-effort: un fallo de red nunca rompe el benchmark
 - **Stop en cualquier momento**: cancela bootstrap, descarga o ejecución
 - **Persistencia**: SQLite con todos los runs (engine, modelo, quant, flags, métricas por prompt, output bruto)
 - **Modo Serve / MCP**: sirve un modelo cuantizado **óptimo** de forma residente y exponlo a cualquier app por **MCP**. Ver [Serve / MCP](#serve--mcp)
 - **Generación de imagen** (local): además de LLM de texto, InferBench orquesta **modelos de imagen** vía [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) — mismo patrón que con llama.cpp. Sirve un modelo de imagen y **genera** desde la app o por MCP (`generate_image`). Ver [Generación de imagen](#generación-de-imagen)
-- **Módulos activables**: cada función se enciende o se apaga desde el panel **Módulos**, y al apagarla el backend deja de atender sus rutas. Ver [docs/MODULES.md](docs/MODULES.md)
+- **Módulos activables**: cada función se enciende o se apaga desde **Ajustes → Funciones**, y al apagarla el backend deja de atender sus rutas. Ver [docs/MODULES.md](docs/MODULES.md)
 
 ---
 
@@ -125,23 +125,23 @@ Eliges modelo (o "recomendar para mi hardware") → InferBench:
 
 ### Módulos
 
-InferBench está hecho de módulos. Desde el panel **Módulos** del menú lateral enciendes o
-apagas cada función (Benchmark, Historial, Calidad, Serve, MCP…). Apagar un módulo corta
+InferBench está hecho de módulos. Desde **Ajustes → Funciones** enciendes o apagas cada uno
+(medir, resultados, usar un modelo, MCP…). Apagar un módulo corta
 también sus rutas en el backend, que responde `503`, así que no basta con ocultar la vista.
 Serve y MCP son módulos separados: `mcp` necesita `serve`, y apagar `serve` apaga también
 `mcp`. Los datos no se borran al apagar, y al volver a encenderlo todo sigue donde estaba.
 Detalle en [docs/MODULES.md](docs/MODULES.md).
 
-### La vista Serve
+### La página Usar
 
-1. Elige un modelo del catálogo o pulsa **recomendar para mi hardware**; deja la cuantización
-   en **Auto (óptimo)** o fíjala a mano.
-2. Pulsa **Servir**: InferBench descarga (si hace falta) y arranca el motor, mostrando la
-   **fase** y el **progreso** hasta `ready`, y te da el **endpoint** OpenAI del modelo.
-3. Pruébalo en el **mini-chat** integrado.
-4. Abre **Conectar por MCP** para copiar el snippet de configuración listo para Claude
-   Desktop / Cursor, o la URL HTTP.
-5. **Parar** libera la VRAM.
+1. Se propone el modelo recomendado para tu equipo; con **Elegir otro** abres el catálogo. La
+   versión se queda en **Automática** o la fijas a mano.
+2. Pulsa **Cargar y empezar**: InferBench descarga lo que falte y arranca el motor, enseñando el
+   **paso** y el **progreso**.
+3. Conversa con él, o crea imágenes si es un modelo de imagen.
+4. En **Conectar otras apps** están la dirección compatible con OpenAI y la configuración MCP
+   para Claude Desktop y Cursor, listas para copiar.
+5. **Liberar memoria** descarga el modelo de la gráfica.
 
 ### Conectar Claude Desktop / Cursor
 
@@ -161,13 +161,12 @@ InferBench expone un servidor MCP llamado **`inferbench`** con dos transportes:
   }
   ```
 
-  El panel **Conectar por MCP** de la vista Serve te da el snippet con la ruta real ya
-  rellenada.
+  En **Usar → Conectar otras apps** tienes esta configuración con la ruta real ya puesta.
 
 - **HTTP** — para clientes que hablan MCP sobre HTTP, apunta a:
 
   ```
-  http://localhost:7777/mcp
+  http://127.0.0.1:7777/mcp/
   ```
 
 > El transporte stdio **no** arranca su propio motor: hace de proxy al backend. Por eso **la
@@ -205,11 +204,9 @@ Eliges un modelo de imagen → InferBench:
 
 ### Servir y generar
 
-En la **vista Serve**, el selector incluye los modelos de imagen (agrupados por modalidad).
-Al servir uno de imagen, en vez del mini-chat aparece un **GenerateCard**: prompt, negative
-prompt opcional, **steps** (slider, 20 por defecto), **tamaño** con presets
-(512×512 / 768×768 / 1024×1024), **seed** (con botón aleatorio) y botón **Generar**, con
-**preview** de la imagen y el **tiempo** de generación. Por API:
+En **Usar**, el selector de modelos incluye los de imagen. Al cargar uno, en vez de la
+conversación aparece el formulario para crear imágenes: descripción, lo que no quieres que
+salga, **pasos**, **tamaño** y **semilla**, con la imagen y el **tiempo** que ha tardado. Por API:
 `POST /api/serve/generate` (proxy a la API AUTOMATIC1111-compatible `/sdapi/v1/txt2img` del
 server, respuesta `images: [PNG base64]`); si no hay modelo de imagen `ready` → **HTTP 409**.
 Por **MCP**, la tool `generate_image` devuelve la imagen para que Claude Desktop la **muestre**.
@@ -236,7 +233,7 @@ en **[docs/IMAGE.md](docs/IMAGE.md)**.
 | Capa | Tecnología |
 |------|------------|
 | App de escritorio | Electron 42 |
-| Frontend | React 18 + Vite 8 + TailwindCSS + Recharts + lucide-react |
+| Frontend | React 18 + Vite 8 + TailwindCSS + Radix UI + TanStack Query + React Router |
 | Backend | FastAPI (Python 3.11) + uvicorn + sse-starlette |
 | Persistencia | SQLite vía SQLModel |
 | GPU detection | psutil + pynvml + system_profiler / rocm-smi |
@@ -332,7 +329,7 @@ npm install
 npm run electron:dev
 ```
 
-Se abre la app en una ventana Electron. La sidebar muestra la salud del backend y navega entre vistas.
+Se abre la app en una ventana Electron. Cómo está hecha la interfaz: [docs/FRONTEND.md](docs/FRONTEND.md).
 
 ---
 
@@ -392,9 +389,9 @@ Detalles que hacen que eso funcione siempre, no solo la primera vez (`frontend/e
 
 ```
 ┌──────────────────────────────────────────────────┐
-│  Electron app (React + Tailwind + Recharts)      │
-│   Dashboard · Motores · Modelos · Benchmark      │
-│   Historial (con comparación) · Serve · Ajustes  │
+│  Electron app (React + Tailwind + Radix UI)      │
+│   Inicio · Modelos · Medir · Resultados · Usar   │
+│   Motores · Ajustes · Ayuda                      │
 └──────────────────────┬───────────────────────────┘
                        │ HTTP REST + SSE
 ┌──────────────────────▼───────────────────────────┐
@@ -431,7 +428,7 @@ Detalles que hacen que eso funcione siempre, no solo la primera vez (`frontend/e
 inferbench/
 ├── backend/
 │   ├── api/             # routers FastAPI
-│   │   ├── modules.py         # /api/modules (panel Módulos)
+│   │   ├── modules.py         # /api/modules (Ajustes → Funciones)
 │   │   └── system.py          # /api/system/shutdown (cierre ordenado)
 │   ├── modules/
 │   │   ├── registry.py        # tabla de módulos: routers, prefijos, dependencias
@@ -470,22 +467,16 @@ inferbench/
 ├── frontend/
 │   ├── electron/
 │   │   ├── main.js            # proceso main + sidecar
-│   │   └── preload.js
-│   └── src/
-│       ├── App.jsx            # layout + sidebar
-│       ├── api.js             # cliente HTTP + suscripción SSE
-│       ├── components/ui.jsx  # primitivas
-│       ├── lib/
-│       │   └── modules.js     # qué vista depende de qué módulo
-│       ├── modules.jsx        # estado compartido de módulos (contexto React)
-│       └── views/
-│           ├── Dashboard.jsx
-│           ├── ModulesView.jsx       # panel Módulos
-│           ├── EnginesView.jsx
-│           ├── ModelsView.jsx       # tabla compat + ⚡ optimize
-│           ├── BenchmarkView.jsx    # incluye sweep + RunningPanel SSE
-│           ├── HistoryView.jsx      # multi-select + comparación
-│           └── SettingsView.jsx
+│   │   └── preload.cjs        # lo único que la interfaz ve de Electron
+│   └── src/                   # detalle en docs/FRONTEND.md
+│       ├── api/               # cliente HTTP y streams SSE
+│       ├── lib/               # lógica pura, con tests
+│       ├── state/             # lecturas y lo que sigue vivo al cambiar de página
+│       ├── i18n/              # textos en español e inglés
+│       ├── ui/                # sistema de componentes
+│       ├── components/        # cómo se enseña cada concepto (veredicto, versión, acierto…)
+│       ├── layout/            # armazón, navegación y actividad en marcha
+│       └── pages/             # una carpeta por apartado
 │
 ├── scripts/
 │   ├── build-sidecar.ps1
@@ -679,9 +670,10 @@ instalaciones donde quedaron mal marcadas.
 ## Documentación complementaria
 
 - [PROJECT_BRIEF.md](PROJECT_BRIEF.md) — visión, arquitectura, schemas de optimización por motor, fórmulas de compatibilidad
+- [docs/FRONTEND.md](docs/FRONTEND.md) — la interfaz: mapa de páginas, capas, patrones, accesibilidad y textos
 - [docs/MCP.md](docs/MCP.md) — modo Serve / MCP: tools del servidor MCP, transportes stdio/HTTP, config de Claude Desktop / Cursor y troubleshooting
 - [docs/IMAGE.md](docs/IMAGE.md) — generación de imagen vía stable-diffusion.cpp: modelos soportados, requisitos de VRAM, archivos auxiliares de FLUX y troubleshooting
-- [docs/MODULES.md](docs/MODULES.md): módulos de la app, qué se enciende o se apaga, dependencias, API del panel Módulos y cómo añadir un módulo
+- [docs/MODULES.md](docs/MODULES.md): módulos de la app, qué se enciende o se apaga, dependencias, API y cómo añadir un módulo
 - [docs/AUDITORIA-2026-12.md](docs/AUDITORIA-2026-12.md): auditoría de arquitectura de diciembre de 2026, qué se revisó, qué se cambió y qué queda abierto
 - [docs/COMMUNITY-ROADMAP.md](docs/COMMUNITY-ROADMAP.md) — roadmap orientado a la comunidad (mejoras priorizadas que pide la gente)
 - [AGENTS.md](AGENTS.md): convenciones de desarrollo y plan de hitos M1–M9

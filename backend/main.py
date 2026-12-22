@@ -107,7 +107,7 @@ async def _block_disabled_modules(request: Request, call_next):
             return JSONResponse(
                 status_code=503,
                 content={
-                    "detail": f"Module '{disabled}' is disabled. Enable it in the Modules panel.",
+                    "detail": f"Module '{disabled}' is disabled. Enable it in Settings > Features.",
                     "code": "module_disabled",
                     "module": disabled,
                 },

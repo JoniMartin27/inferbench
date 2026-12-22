@@ -90,7 +90,7 @@ function useBenchmarkController() {
       } catch (e) {
         // Con Resultados apagado contesta 503: la prueba terminó, solo que no se puede leer.
         if (httpStatus(e) === 503) {
-          settle(run);
+          settle(run, { code: "historyOff" });
           return;
         }
       }

@@ -308,6 +308,8 @@ test("los errores salen en el idioma de la interfaz", () => {
   assert.equal(humanizeError(new Error("HTTP 500 /x: "), tEs), DICTS.es.errors.internal);
   const off = new Error(`HTTP 503 /x: {"detail":"Module 'history' is disabled. Enable it in…"}`);
   assert.match(humanizeError(off, tEs), /«Resultados»/);
+  const served = new Error("The Serve tab is serving sd-turbo on the same GPU. Stop it there first.");
+  assert.equal(humanizeError(served, tEs), DICTS.es.errors.servedElsewhere);
   assert.equal(httpStatus(busy), 409);
   assert.equal(httpStatus(new TypeError("Failed to fetch")), null);
 });

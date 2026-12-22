@@ -69,6 +69,7 @@ export const es = {
   run: {
     lost: "Se ha perdido el contacto con la prueba y no hay resultados guardados.",
     interrupted: "La prueba se interrumpió porque InferBench se cerró.",
+    historyOff: "La prueba terminó, pero no se puede recuperar el resultado porque «Resultados» está apagado.",
     sweepLost: "Se ha perdido la comparación porque InferBench se ha reiniciado.",
     reconnecting: "Conexión perdida. Reconectando…",
     recovered: "Hay una prueba en marcha. Seguimos donde estaba.",
@@ -145,6 +146,7 @@ export const en = {
   run: {
     lost: "Contact with the test was lost and there are no saved results.",
     interrupted: "The test was interrupted because InferBench closed.",
+    historyOff: "The test finished, but its result can't be recovered because “Results” is off.",
     sweepLost: "The comparison was lost because InferBench restarted.",
     reconnecting: "Connection lost. Reconnecting…",
     recovered: "A test is already running. Picking up where it was.",

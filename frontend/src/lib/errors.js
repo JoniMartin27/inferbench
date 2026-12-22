@@ -7,7 +7,7 @@ const KNOWN_DETAILS = [
   [/quantization sweep is running/i, "sweepRunning"],
   [/benchmark is running/i, "benchmarkRunning"],
   [/quantization measurement is running/i, "measurementRunning"],
-  [/is busy: the Serve tab is serving/i, "servedElsewhere"],
+  [/the Serve tab is serving/i, "servedElsewhere"],
   [/model is being served/i, "modelServed"],
   [/llama-perplexity is not installed/i, "perplexityMissing"],
   [/^Module '([\w-]+)' is disabled/i, "moduleDisabled"],
@@ -20,7 +20,7 @@ const KNOWN_DETAILS = [
 ];
 
 export function isNetworkError(err) {
-  return /failed to fetch|networkerror|load failed/i.test(err?.message || String(err || ""));
+  return /failed to fetch|network ?error|load failed/i.test(err?.message || String(err || ""));
 }
 
 // Código HTTP de un error de la API, o null si ni siquiera hubo respuesta.

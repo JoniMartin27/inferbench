@@ -86,7 +86,8 @@ export function DataTable({ caption, showCaption, columns, rows, rowKey, rowClas
 
   return (
     // El contenedor con scroll se puede recorrer con el teclado.
-    <div className={cx("overflow-x-auto rounded-2xl border border-line bg-surface", className)} tabIndex={0} role="region" aria-label={caption}>
+    // relative: sin él, los textos ocultos (sr-only) de las columnas que no caben ensanchan la página.
+    <div className={cx("relative overflow-x-auto rounded-2xl border border-line bg-surface", className)} tabIndex={0} role="region" aria-label={caption}>
       <table className="w-full border-collapse text-left">
         <caption className={showCaption ? "px-4 pb-2 pt-4 text-left font-semibold" : "sr-only"}>{caption}</caption>
         <thead>

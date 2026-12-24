@@ -1365,7 +1365,12 @@ class BenchmarkRunner:
         if self.req.engine == "anthropic":
             stream = _stream_anthropic_chat(*args)
         else:
-            stream = _stream_openai_chat(*args, NO_THINKING.get(self.req.engine))
+            extra = dict(NO_THINKING.get(self.req.engine) or {})
+            if self.req.engine == "llamacpp":
+                # El warmup deja el prompt en la caché del motor: las pasadas medidas solo
+                # procesaban su último token, y el prefill salía unas 20 veces más lento.
+                extra["cache_prompt"] = False
+            stream = _stream_openai_chat(*args, extra)
         try:
             async for kind, data in stream:
                 if self.cancelled.is_set():

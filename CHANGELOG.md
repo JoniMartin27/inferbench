@@ -62,6 +62,9 @@ Todos los cambios notables de InferBench. El formato sigue
 ### Corregido
 - Los modelos que se publican en varios ficheros (los más grandes) salían como «no publicado» en
   todas sus versiones.
+- **Velocidad de lectura del prompt (prefill) en llama.cpp**: se medía con el prompt ya en caché y
+  salía muy por debajo de la real. El TTFT también se mide ahora leyendo el prompt entero. Las
+  cifras anteriores de ambos no son comparables con las nuevas; la velocidad de generación no cambia.
 - Los modelos que razonan agotaban los tokens de la pregunta pensando y salían con un 0. Ahora
   contestan y, si aun así no llegan, el resultado lo explica.
 - Al conversar con un modelo que razona, la respuesta podía llegar vacía.

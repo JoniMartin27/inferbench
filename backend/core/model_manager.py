@@ -131,8 +131,12 @@ async def ollama_model_exists(tag: str) -> bool:
 ProgressCb = Callable[[dict], Awaitable[None]] | None
 
 
+def _dir_of(repo: str) -> Path:
+    return MODELS_ROOT / repo.replace("/", "__")
+
+
 def _repo_dir(model: Model) -> Path:
-    return MODELS_ROOT / model.hf_gguf.repo.replace("/", "__")
+    return _dir_of(model.hf_gguf.repo)
 
 
 def _model_file(model: Model, quant: str) -> Path:
@@ -779,18 +783,22 @@ async def ensure_single_file(
     )
 
 
-def aux_path(model: Model, kind: str) -> Path | None:
-    """Ruta local de un archivo auxiliar (vae/clip_l/clip_g/t5xxl/diffusion_model), o None.
+def _aux_source(model: Model, kind: str) -> tuple[str, str] | None:
+    """(repo, fichero) de un auxiliar declarado en hf_gguf (ver HfGguf.aux_files), o None."""
+    declarado = model.hf_gguf.aux_files.get(kind) if model.hf_gguf else None
+    if not declarado:
+        return None
+    repo, sep, fn = declarado.partition(":")
+    return (repo, fn) if sep else (model.hf_gguf.repo, declarado)
 
-    Análogo a mmproj_path: el auxiliar vive en el mismo repo HF que el modelo de difusión.
-    `kind` es la clave del aux declarado en hf_gguf (ver HfGguf.aux_files).
+
+def aux_path(model: Model, kind: str) -> Path | None:
+    """Ruta local de un archivo auxiliar (vae/clip_l/clip_g/t5xxl/llm/diffusion_model), o None.
+
+    Va en la carpeta de su repo: dos modelos con el mismo encoder no lo bajan dos veces.
     """
-    if not model.hf_gguf:
-        return None
-    fn = model.hf_gguf.aux_files.get(kind)
-    if not fn:
-        return None
-    return _repo_dir(model) / fn
+    source = _aux_source(model, kind)
+    return _dir_of(source[0]) / source[1] if source else None
 
 
 def aux_installed(model: Model, kind: str) -> bool:
@@ -804,18 +812,16 @@ async def ensure_aux(
     progress: ProgressCb = None,
     cancel_event: asyncio.Event | None = None,
 ) -> Path | None:
-    """Descarga un archivo auxiliar de difusión del mismo repo HF. None si no está declarado.
+    """Descarga un archivo auxiliar de difusión de su repo HF. None si no está declarado.
 
-    Generaliza ensure_mmproj a los auxiliares de sd.cpp (FLUX): diffusion-model, VAE y
-    encoders (clip_l/clip_g/t5xxl) viven junto al modelo y se cargan con sus flags.
+    Generaliza ensure_mmproj a los auxiliares de sd.cpp: diffusion-model, VAE y encoders.
     """
     target = aux_path(model, kind)
     if target is None:
         return None
     if target.exists():
         return target
-    repo = model.hf_gguf.repo
-    fn = model.hf_gguf.aux_files[kind]
+    repo, fn = _aux_source(model, kind)
     url = f"https://huggingface.co/{repo}/resolve/main/{fn}"
     logger.info(f"Descargando auxiliar {kind}: {url}")
     if progress:

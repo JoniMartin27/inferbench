@@ -7,7 +7,7 @@ sd.cpp, que expone APIs compatibles con OpenAI (/v1/images/generations) y AUTOMA
 (/sdapi/v1/txt2img). InferBench orquesta este server por el modo Serve.
 
 Modelos single-file (SD1.x/SDXL/SD-Turbo) cargan con `-m`. Modelos multi-archivo (FLUX)
-necesitan `--diffusion-model` + auxiliares (`--vae`, `--clip_l`, `--t5xxl`), que el
+necesitan `--diffusion-model` + auxiliares (`--vae`, `--clip_l`, `--t5xxl`, `--llm`), que el
 ServeManager pasa por `engine_opts`.
 """
 
@@ -55,7 +55,7 @@ class StableDiffusionEngine(Engine):
 
         El modelo y los auxiliares vienen en `engine_opts` (rutas absolutas resueltas por
         el ServeManager tras descargarlos de HF). Single-file → `-m`; multi-archivo (FLUX)
-        → `--diffusion-model` + `--vae`/`--clip_l`/`--t5xxl`.
+        → `--diffusion-model` + `--vae`/`--clip_l`/`--t5xxl`/`--llm`.
         """
         opts = req.engine_opts or {}
         port = req.port or self.meta.default_port
@@ -87,6 +87,9 @@ class StableDiffusionEngine(Engine):
         t5xxl = opts.get("t5xxl")
         if t5xxl:
             cmd += ["--t5xxl", str(t5xxl)]
+        llm = opts.get("llm")
+        if llm:
+            cmd += ["--llm", str(llm)]
 
         # GPU: sd.cpp usa todas las capas en GPU por defecto en builds CUDA. --offload-to-cpu
         # baja la presión de VRAM (recomendado para FLUX en 8 GB). Flash-attn de difusión

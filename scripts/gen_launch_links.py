@@ -13,7 +13,7 @@ reddit_title = ("Built a desktop app that downloads, runs and benchmarks local L
                 "engines in one click — no Docker, no CLI, open source")
 reddit_text = f"""Me cansé de adivinar qué cuantización me entra en la GPU y a cuántos tok/s va a ir, así que construí InferBench: una app de escritorio que, con un click, descarga el binario del motor (release oficial de llama.cpp), baja el GGUF de Hugging Face, arranca el motor con la config óptima para tu hardware y corre una suite de benchmarks midiendo TTFT, tok/s, VRAM y calidad. Mide de verdad — no inventa números.
 
-- 211 modelos verificados en el catálogo (con compatibilidad calculada para TU hardware).
+- 214 modelos verificados en el catálogo (con compatibilidad calculada para TU hardware).
 - llama.cpp en modo nativo (sin Docker); Ollama / vLLM / SGLang / TGI vía Docker; + APIs cloud.
 - Rigor: descarta una pasada de warmup y reporta la mediana de N muestras + desviación.
 - Calidad evaluada con scorers verificables (ejecuta el código que genera el modelo, etc.).

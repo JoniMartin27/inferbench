@@ -202,6 +202,7 @@ const FAMILY_NAMES = {
   "command-r": "Command R",
   "stable-diffusion": "Stable Diffusion",
   deepseek: "DeepSeek",
+  ernie: "ERNIE",
   exaone: "EXAONE",
   flux: "FLUX",
   glm: "GLM",
@@ -217,6 +218,7 @@ const FAMILY_NAMES = {
   solar: "SOLAR",
   stablelm: "StableLM",
   starcoder: "StarCoder",
+  "z-image": "Z-Image",
 };
 export const familyName = (family = "") =>
   FAMILY_NAMES[family] ?? family.charAt(0).toUpperCase() + family.slice(1);

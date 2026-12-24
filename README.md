@@ -84,7 +84,7 @@ Coge el instalador para tu sistema desde la [**página de Releases**](https://gi
 - **Modo nativo (sin Docker)** para llama.cpp: descarga release pre-compilada de GitHub (auto-detecta CUDA, descarga también las DLLs del runtime)
 - **Modo Docker** disponible para cualquier motor que lo requiera
 - **Detección automática de hardware**: CPU, RAM, GPU (NVIDIA via NVML, AMD via rocm-smi, Apple Silicon via system_profiler). Cacheada para que el listado de compatibilidad sea instantáneo (~4 ms para todo el catálogo)
-- **Catálogo de 211 modelos** con auto-descarga GGUF desde HF, todos verificados contra HuggingFace (incluye visión, código, reasoning, MoE y difusión de imagen). Ver [Catálogo](#catálogo-de-modelos-con-auto-descarga)
+- **Catálogo de 214 modelos** con auto-descarga GGUF desde HF, todos verificados contra HuggingFace (incluye visión, código, reasoning, MoE y difusión de imagen). Ver [Catálogo](#catálogo-de-modelos-con-auto-descarga)
 - **Escaneo de GGUFs locales**: detecta modelos de LM Studio, Ollama, HF cache, etc., con cuenta de parámetros real leída de la metadata GGUF (independiente del quant)
 - **Visión real (multimodal)**: para modelos de visión (Qwen3-VL, Qwen 3.5, Gemma 4, LFM2.5-VL, MiniCPM-V…) descarga el `mmproj`, arranca llama-server con `--mmproj` y benchmarkea un prompt con **imagen real** vía la API de visión OpenAI-compatible. También en **APIs** (GPT, Claude) y motores **Docker** (vLLM sirve el modelo de visión) — aunque vLLM con un modelo de visión necesita bastante VRAM (un 2B no entra holgado en 8 GB; en local, llama.cpp es la ruta fiable a poca VRAM)
 - **Optimizador**: dado tu hardware + modelo + motor, calcula la mejor cuantización, KV-cache, contexto máximo, MoE offload, flags
@@ -218,6 +218,7 @@ Por **MCP**, la tool `generate_image` devuelve la imagen para que Claude Desktop
 |--------|----------|--------------------|
 | **SD 1.5 / SD-Turbo** | single-file | ~2–4 GB · entra holgado (default garantizado) |
 | **SDXL** | single-file | ~6–8 GB · ajustado a 1024×1024 |
+| **FLUX.2 klein 4B · Z-Image Turbo · ERNIE-Image Turbo** | multi-archivo (diffusion + vae + un LLM pequeño) | 5–8 GB de descarga; los pesos esperan en la RAM |
 | **FLUX.1-schnell (Q4)** | multi-archivo (diffusion + t5xxl + clip_l + vae) | ~7–8 GB · al límite (showcase) |
 
 > El **vídeo** (Wan2.1/Wan2.2, LTX — ya soportados por stable-diffusion.cpp) llega en una
@@ -285,7 +286,7 @@ Por defecto, basadas en `core/optimizer.py`:
 
 ## Catálogo de modelos con auto-descarga
 
-`backend/data/models.json` lista **211 modelos** (209 de texto + 2 de imagen por difusión), hasta diciembre de 2026. Los que tienen `hf_gguf` configurado se auto-descargan desde Hugging Face. Cubre, entre otros:
+`backend/data/models.json` lista **214 modelos** (209 de texto + 5 de imagen por difusión), hasta diciembre de 2026. Los que tienen `hf_gguf` configurado se auto-descargan desde Hugging Face. Cubre, entre otros:
 
 - **Llama** 3 / 3.1 / 3.2 / 3.3 (1B → 70B), Nemotron, Hermes, Tulu, Dolphin
 - **Qwen** 2.5 / 3 / 3.5 / 3.6 / 3.8 / 4 (0.5B → 235B), Coder, Math, **QwQ 32B** (reasoning), MoE
@@ -655,7 +656,7 @@ instalaciones donde quedaron mal marcadas.
 | **Bonus** | **Auto-descarga GGUF desde HuggingFace** | ✅ |
 | **Bonus** | **Sweep multi-quant** + **comparación side-by-side** | ✅ |
 | **Bonus** | **Stop mid-run** | ✅ |
-| **Bonus** | **Catálogo de 211 modelos** verificados contra HF + tooling de ampliación | ✅ |
+| **Bonus** | **Catálogo de 214 modelos** verificados contra HF + tooling de ampliación | ✅ |
 | **Bonus** | **Params reales** de GGUFs locales desde metadata (independiente del quant) | ✅ |
 | **Bonus** | **Compresión KV explicada** + tabla de modelos más potentes por compresión | ✅ |
 | **Bonus** | **Calidad offline basada en referencia** + **LLM-judge** (local / API) | ✅ |

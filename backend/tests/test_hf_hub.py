@@ -501,6 +501,8 @@ def _array(clave: str, tipo: int, n: int, datos: bytes = b"") -> bytes:
         {"general.file_type": [1, 2]},
         {"llama.attention.head_count": "x"},
         {"llama.context_length": -1, "llama.attention.key_length": 2**62},
+        {"llama.nextn_predict_layers": -(2**40), "llama.expert_count": 8},
+        {"llama.nextn_predict_layers": 40},
     ],
 )
 def test_campos_imposibles_acaban_pronto_y_con_un_error_entendible(hub, monkeypatch, campos):
@@ -514,7 +516,8 @@ def test_campos_imposibles_acaban_pronto_y_con_un_error_entendible(hub, monkeypa
         return await asyncio.wait_for(hf_hub.read("a/b-GGUF"), 5)
 
     try:
-        assert asyncio.run(leer()).n_layer == 32
+        modelo = asyncio.run(leer())
+        assert modelo.n_layer == 32 and modelo.max_ctx > 0 and (modelo.kv_bytes or 0) >= 0
     except hf_hub.HubError as e:
         assert e.code == "unreadable"
 

@@ -393,6 +393,20 @@ async def read(repo: str) -> Model:
     return modelo
 
 
+# Lo que se planifica recorre las capas una a una y multiplica lo demás: con un valor fuera de
+# aquí la app se quedaría colgada cada vez que se abriera la ficha.
+_LIMITES: dict[str, tuple[float, float]] = {
+    "params_b": (0, 1e5),
+    "active_b": (0, 1e5),
+    "n_layer": (1, gguf_reader.MAX_ARRAY_POR_CAPA),
+    "max_ctx": (1, 2**31),
+    "n_head": (0, 2**16),
+    "n_head_kv": (0, 2**16),
+    "head_dim": (0, 2**20),
+    "kv_bytes": (0, 2**32),
+}
+
+
 def _to_model(
     repo: str,
     datos: dict[str, Any],
@@ -403,8 +417,6 @@ def _to_model(
 ) -> Model:
     arch = str(meta.get("general.architecture") or "")
     s = gguf_reader.summarize(meta)
-    if (s["n_layer"] or 0) > gguf_reader.MAX_ARRAY_POR_CAPA:
-        raise ValueError("Too many layers")
     if meta.get("general.type") in ("adapter", "mmproj") or not s["n_layer"]:
         raise HubError(422, "notAModel", f"{repo} is an add-on for another model.")
     if _NOT_CHAT.match(arch):
@@ -464,6 +476,10 @@ def _to_model(
     )
     if modelo.params_b <= 0:
         raise HubError(422, "notAModel", f"{repo} is an add-on for another model.")
+    for campo, (minimo, maximo) in _LIMITES.items():
+        valor = getattr(modelo, campo)
+        if valor is not None and not minimo <= valor <= maximo:
+            raise ValueError(f"Impossible {campo}: {valor}")
     logger.info(f"HF: {repo} → {arch}, {modelo.params_b}B, tarea={tarea}, {len(versiones)} quants")
     return modelo
 

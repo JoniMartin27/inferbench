@@ -24,20 +24,22 @@ class HfGguf(BaseModel):
     # `file` está presente, model_manager lo usa tal cual (ignora file_template/{quant}).
     file: str | None = None  # filename exacto del checkpoint (ej. "sd_turbo.safetensors")
     # --- Archivos auxiliares (FLUX y difusión multi-archivo) ---
-    # Diffusion-model standalone + encoders/VAE, todos en el MISMO repo HF (patrón mmproj).
-    # Si `diffusion_model` está presente, el server sd.cpp carga con --diffusion-model en
-    # vez de -m, y los auxiliares con sus flags (--vae/--clip_l/--clip_g/--t5xxl).
+    # Diffusion-model standalone + encoders/VAE. Si `diffusion_model` está presente, el server
+    # sd.cpp carga con --diffusion-model en vez de -m, y los auxiliares con sus flags
+    # (--vae/--clip_l/--clip_g/--t5xxl/--llm). Cada uno es un fichero de `repo`, o
+    # «organización/repo:ruta/fichero» si vive en otro.
     diffusion_model: str | None = None  # filename del diffusion-model GGUF/safetensors
     vae: str | None = None  # filename del VAE
     clip_l: str | None = None  # filename del encoder CLIP-L
     clip_g: str | None = None  # filename del encoder CLIP-G (SDXL)
     t5xxl: str | None = None  # filename del encoder T5-XXL (FLUX)
+    llm: str | None = None  # LLM que hace de encoder (Z-Image, FLUX.2, ERNIE-Image)
 
     @property
     def aux_files(self) -> dict[str, str]:
         """Auxiliares declarados (kind→filename), para descargar y pasar al server sd.cpp."""
         out: dict[str, str] = {}
-        for kind in ("diffusion_model", "vae", "clip_l", "clip_g", "t5xxl"):
+        for kind in ("diffusion_model", "vae", "clip_l", "clip_g", "t5xxl", "llm"):
             val = getattr(self, kind)
             if val:
                 out[kind] = val
@@ -53,6 +55,8 @@ class ImageSpec(BaseModel):
     # Opciones de arranque del server sd.cpp (alivian VRAM en FLUX): se mapean a engine_opts.
     offload_to_cpu: bool = False
     diffusion_fa: bool = False
+    # Planificador de sd.cpp. MEDIDO: el suyo por defecto deja ERNIE-Image en blanco a 1024 px.
+    scheduler: str | None = None
 
     def as_defaults(self) -> dict[str, int | float]:
         """Parámetros de una petición de generación cuando el usuario no los fija."""

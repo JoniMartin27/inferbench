@@ -4,6 +4,7 @@ import { FolderPlus, RefreshCw } from "lucide-react";
 import { api } from "../../api/client.js";
 import { useI18n } from "../../i18n/index.jsx";
 import { humanizeError } from "../../lib/errors.js";
+import { localKind } from "../../lib/modelGuide.js";
 import {
   cleanPath,
   hasFolder,
@@ -161,7 +162,7 @@ function Rescan() {
       const files = await api.localModels(true);
       client.setQueryData(keys.localModels, files);
       client.invalidateQueries({ queryKey: keys.modelDirs });
-      toast.ok(t("settings.folders.scanned", { count: files.filter((f) => !f.is_projector).length }));
+      toast.ok(t("settings.folders.scanned", { count: files.filter((f) => localKind(f) === "model").length }));
     } catch (e) {
       toast.error(e);
     } finally {

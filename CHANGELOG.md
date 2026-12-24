@@ -7,11 +7,12 @@ Todos los cambios notables de InferBench. El formato sigue
 ## [Unreleased]
 
 ### Añadido
-- **85 modelos nuevos** (211 en total), con lo publicado hasta diciembre de 2026: Qwen 3.5 a 4,
+- **88 modelos nuevos** (214 en total), con lo publicado hasta diciembre de 2026: Qwen 3.5 a 4,
   Gemma 3n y 4, gpt-oss, Ministral 3, Mistral Small 4, Nemotron 3 y 3.5, Granite 4, LFM 2.5 y 3,
   GLM 4.7, OLMo 3… Hermes 3 70B, Command R+ y Qwen3 235B ya se pueden descargar.
 - **llama.cpp se actualiza solo** cuando el modelo elegido necesita una versión más nueva, y se
   avisa antes de empezar.
+- **Tres modelos de imagen**: Z-Image Turbo, FLUX.2 klein 4B y ERNIE-Image Turbo.
 - Fecha de publicación en la ficha de cada modelo y orden «Más nuevo primero».
 - **Módulos activables** en Ajustes → Funciones y endpoints `GET /api/modules` y `PUT /api/modules/{id}`.
   Cada función de la app se enciende o se apaga, arrastrando sus dependencias. Ver

@@ -185,6 +185,60 @@ def test_catalog_has_image_models():
     assert "vae" in flux.hf_gguf.aux_files
 
 
+def test_un_auxiliar_puede_vivir_en_otro_repo():
+    from core import model_manager as mm
+
+    m = get_model("flux.2-klein-4b")
+    raiz = mm.MODELS_ROOT
+    assert mm.aux_path(m, "diffusion_model") == (
+        raiz / "leejet__FLUX.2-klein-4B-GGUF" / "flux-2-klein-4b-Q4_0.gguf"
+    )
+    assert mm.aux_path(m, "llm") == raiz / "unsloth__Qwen3-4B-GGUF" / "Qwen3-4B-Q4_K_M.gguf"
+    assert mm.aux_path(m, "vae") == (
+        raiz / "Comfy-Org__Flux-2-Klein-4B" / "split_files/vae/flux2-vae.safetensors"
+    )
+    assert mm.aux_path(m, "clip_l") is None
+
+
+async def test_cada_auxiliar_se_baja_de_su_repo(monkeypatch, tmp_path):
+    from core import model_manager as mm
+
+    urls = []
+
+    async def baja(url, target, *_a, **_k):
+        urls.append(url)
+        return target
+
+    monkeypatch.setattr(mm, "MODELS_ROOT", tmp_path)
+    monkeypatch.setattr(mm, "_download_resilient", baja)
+    aux = await mm.ensure_all_aux(get_model("z-image-turbo"))
+    base = "https://huggingface.co"
+    assert urls == [
+        f"{base}/leejet/Z-Image-Turbo-GGUF/resolve/main/z_image_turbo-Q4_K.gguf",
+        f"{base}/Comfy-Org/Z-Image-Turbo/resolve/main/split_files/vae/ae.safetensors",
+        f"{base}/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/"
+        "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+    ]
+    assert set(aux) == {"diffusion_model", "vae", "llm"}
+
+
+def test_no_se_recomienda_un_modelo_de_imagen_para_conversar():
+    from api.optimize import _recommendations
+
+    filas = _recommendations(top=500, quality_floor=False)
+    assert filas and not [f.model.id for f in filas if f.model.is_image]
+
+
+def test_el_codificador_llm_llega_a_la_orden():
+    from engines.base import StartRequest
+    from engines.registry import get_engine
+
+    args = get_engine("stablediffusion").native_args(
+        StartRequest(port=7861, engine_opts={"diffusion_model": "/m/d.gguf", "llm": "/m/q.gguf"})
+    )
+    assert args[args.index("--llm") + 1] == "/m/q.gguf"
+
+
 # --- motor stablediffusion --------------------------------------------------
 
 
@@ -235,6 +289,19 @@ def test_stablediffusion_native_args_flux_multifile():
     assert "--offload-to-cpu" in args
     assert "--diffusion-fa" in args
     assert "-m" not in args  # FLUX usa diffusion-model, no checkpoint único
+
+
+def test_el_planificador_del_modelo_llega_al_motor():
+    """Con el de fábrica, ERNIE-Image devuelve una imagen en blanco sin dar error."""
+    from core.models_catalog import get_model
+    from engines.base import StartRequest
+    from engines.registry import get_engine
+
+    assert get_model("ernie-image-turbo").image.scheduler == "simple"
+    eng = get_engine("stablediffusion")
+    args = eng.native_args(StartRequest(port=7861, engine_opts={"scheduler": "simple"}))
+    assert args[args.index("--scheduler") + 1] == "simple"
+    assert "--scheduler" not in eng.native_args(StartRequest(port=7861, engine_opts={}))
 
 
 def test_engine_ports_include_stablediffusion():

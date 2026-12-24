@@ -554,7 +554,7 @@ class ServeManager:
                 if "diffusion_model" not in aux:
                     raise RuntimeError(f"Could not get the diffusion model of {model_id}")
                 opts["diffusion_model"] = str(aux["diffusion_model"])
-                for kind in ("vae", "clip_l", "clip_g", "t5xxl"):
+                for kind in ("vae", "clip_l", "clip_g", "t5xxl", "llm"):
                     if kind in aux:
                         opts[kind] = str(aux[kind])
             else:
@@ -575,6 +575,8 @@ class ServeManager:
                     opts["offload_to_cpu"] = True
                 if spec.diffusion_fa:
                     opts["diffusion_fa"] = True
+                if spec.scheduler:
+                    opts["scheduler"] = spec.scheduler
 
             # 3. Arrancar el server sd.cpp con los args del engine.
             self.phase = "starting"

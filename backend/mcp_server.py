@@ -169,6 +169,7 @@ def _build_server():
                 "name": m.get("name"),
                 "params_b": m.get("params_b"),
                 "family": m.get("family"),
+                "modality": m.get("modality"),
             }
             for m in models
         ]

@@ -4,6 +4,7 @@ import { useI18n } from "../../i18n/index.jsx";
 import { isImageModel } from "../../lib/domain.js";
 import { startModelKind } from "../../lib/engineStart.js";
 import { formatGb } from "../../lib/format.js";
+import { localKind } from "../../lib/modelGuide.js";
 import { useLocalModels, useModels } from "../../state/queries.js";
 import { Field, Loading, Select, TextInput } from "../../ui/index.js";
 
@@ -53,7 +54,7 @@ function Choice({ options, loading, otherLabel, textLabel, help, model, onPick, 
 function FileChoice({ form, set, error }) {
   const { t, lang } = useI18n();
   const local = useLocalModels();
-  const files = (local.data ?? []).filter((f) => !f.is_projector && !f.error);
+  const files = (local.data ?? []).filter((f) => localKind(f) === "model");
   // Un modelo que entiende imágenes necesita además su fichero de visión.
   const pick = (model) => {
     const file = files.find((f) => f.path === model);

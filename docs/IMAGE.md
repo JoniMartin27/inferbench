@@ -24,7 +24,7 @@ generación.
 | Binario | release de `ggml-org/llama.cpp` | release de `leejet/stable-diffusion.cpp` |
 | Server residente | `llama-server` (`:8080`) | `sd-server` (`:7861`) |
 | Pesos | GGUF de Hugging Face | GGUF / safetensors de Hugging Face |
-| Auxiliares | `mmproj` (visión) | `t5xxl` + `clip_l` + `vae` (FLUX) |
+| Auxiliares | `mmproj` (visión) | `t5xxl` + `clip_l` + `vae` (FLUX.1); `llm` + `vae` (Z-Image, FLUX.2, ERNIE-Image) |
 | API del server | OpenAI `/v1/chat/completions` | AUTOMATIC1111 `/sdapi/v1/txt2img` (JSON, `images: [base64]`) |
 | Slot | único (un modelo a la vez) | único (comparte slot — un binario = un slot de GPU) |
 
@@ -102,13 +102,19 @@ servido y **devuelve la imagen** (como `ImageContent` del SDK MCP, para que Clau
 ## Modelos de imagen soportados
 
 El catálogo (`backend/data/models.json`) marca cada modelo con un campo `modality`
-(`"text"` por defecto, `"image"` para los de difusión). De fábrica incluye dos modelos de
-imagen:
+(`"text"` por defecto, `"image"` para los de difusión). De fábrica incluye cinco modelos
+de imagen:
 
 | Modelo (id) | Tipo | Archivos | VRAM aprox. (8 GB) | Notas |
 |--------|------|----------|--------------------|-------|
 | **SD-Turbo** (`sd-turbo`) | single-file | 1 (safetensors) | ~2–4 GB | Default garantizado. Rápido, entra holgado. 512×512 nativo, 1–4 steps. |
 | **FLUX.1-schnell Q4** (`flux.1-schnell-q4`) | multi-archivo | 4 (diffusion + t5xxl + clip_l + vae) | ~7–8 GB al límite | Showcase. Calidad alta con pocos steps; en 8 GB va justo. |
+| **Z-Image Turbo** (`z-image-turbo`) | multi-archivo | 3 (diffusion + VAE + Qwen3 4B) · 6,7 GB | los pesos esperan en la RAM | 8 pasos. Medido en una RTX de 8 GB: 44 s por imagen de 1024×1024. |
+| **FLUX.2 klein 4B** (`flux.2-klein-4b`) | multi-archivo | 3 (diffusion + VAE + Qwen3 4B) · 5,3 GB | los pesos esperan en la RAM | El más ligero de los nuevos: 4 pasos. Medido en una RTX de 8 GB: 14 s por imagen de 1024×1024. |
+| **ERNIE-Image Turbo** (`ernie-image-turbo`) | multi-archivo | 3 (diffusion + VAE + Ministral 3 3B) · 7,5 GB | los pesos esperan en la RAM | 8 pasos, con el planificador `simple` (con el de fábrica sale en blanco a 1024 px). Medido en una RTX de 8 GB: 30 s por imagen de 1024×1024. |
+
+En los tres últimos, el texto lo entiende un LLM pequeño (`llm` en el catálogo, `--llm` en
+sd.cpp). Cada fichero puede venir de un repo distinto: `organización/repo:ruta/fichero`.
 
 Otros modelos single-file de difusión (p.ej. **SD 1.5** o **SDXL**) encajan en el mismo patrón
 single-file y se pueden añadir al catálogo declarando su repo/`file` y `modality: "image"`.
@@ -126,10 +132,10 @@ Igual que en texto, el quant baja la VRAM a cambio de calidad:
 
 ---
 
-## Archivos auxiliares de FLUX
+## Archivos auxiliares
 
-Los modelos SD1.x / SD-Turbo / SDXL suelen ser **un único archivo**. **FLUX**, en cambio,
-necesita **archivos auxiliares** además del modelo de difusión (mismo patrón generalizado que
+Los modelos SD1.x / SD-Turbo / SDXL suelen ser **un único archivo**. Los demás
+necesitan **archivos auxiliares** además del modelo de difusión (mismo patrón generalizado que
 el `mmproj` de los modelos de visión):
 
 El modelo `flux.1-schnell-q4` del catálogo toma **los cuatro archivos del MISMO repo**
@@ -144,7 +150,7 @@ El modelo `flux.1-schnell-q4` del catálogo toma **los cuatro archivos del MISMO
 
 InferBench descarga estos auxiliares junto al modelo (igual que descarga el `mmproj` de un
 modelo de visión, vía `model_manager.ensure_all_aux`) y le pasa cada uno a `sd-server` por su
-flag correspondiente (`--diffusion-model` / `--t5xxl` / `--clip_l` / `--vae`). Si falta alguno,
+flag correspondiente (`--diffusion-model` / `--t5xxl` / `--clip_l` / `--vae` / `--llm`). Si falta alguno,
 el modelo no puede arrancar y la app lo reporta con un error claro (sin números inventados).
 
 ---
@@ -182,9 +188,10 @@ Una sola GPU que también pinta el escritorio tiene margen limitado. Baja la **r
 (usa 512×512), reduce **steps**, elige un quant **menor** (Q4) o sirve un modelo **más
 ligero** (SD1.5 en vez de SDXL/FLUX). No fuerces resoluciones que no caben.
 
-### FLUX no arranca (faltan auxiliares)
+### El modelo no arranca (faltan auxiliares)
 
-FLUX necesita los 4 archivos (diffusion + t5xxl + clip_l + vae). Si la descarga de alguno
+FLUX.1 necesita 4 archivos (diffusion + t5xxl + clip_l + vae); Z-Image, FLUX.2 y ERNIE-Image, 3
+(diffusion + llm + vae). Si la descarga de alguno
 falló, el modelo no puede servirse. Reintenta la carga (las descargas son resilientes con
 reanudación) o empieza por un modelo single-file (SD1.5) para validar el flujo.
 

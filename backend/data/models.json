@@ -5757,5 +5757,114 @@
     "min_llamacpp": 12843,
     "hf_repo": "tencent/Hy4-flash",
     "released": "2026-12"
+  },
+  {
+    "id": "z-image-turbo",
+    "name": "Z-Image Turbo 6B",
+    "family": "z-image",
+    "params_b": 6.0,
+    "active_b": 6.0,
+    "is_moe": false,
+    "size_base_gb": 6.7,
+    "max_ctx": 0,
+    "license": "apache-2.0",
+    "tags": [
+      "image",
+      "text-to-image",
+      "multi-file"
+    ],
+    "modality": "image",
+    "hf_repo": "Tongyi-MAI/Z-Image-Turbo",
+    "hf_gguf": {
+      "repo": "leejet/Z-Image-Turbo-GGUF",
+      "file_template": "z_image_turbo-Q4_K.gguf",
+      "diffusion_model": "z_image_turbo-Q4_K.gguf",
+      "vae": "Comfy-Org/Z-Image-Turbo:split_files/vae/ae.safetensors",
+      "llm": "unsloth/Qwen3-4B-Instruct-2507-GGUF:Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+    },
+    "image": {
+      "default_steps": 8,
+      "default_size": [
+        1024,
+        1024
+      ],
+      "default_cfg_scale": 1.0,
+      "offload_to_cpu": true,
+      "diffusion_fa": true
+    },
+    "released": "2025-11"
+  },
+  {
+    "id": "flux.2-klein-4b",
+    "name": "FLUX.2 klein 4B",
+    "family": "flux",
+    "params_b": 4.0,
+    "active_b": 4.0,
+    "is_moe": false,
+    "size_base_gb": 5.3,
+    "max_ctx": 0,
+    "license": "apache-2.0",
+    "tags": [
+      "image",
+      "text-to-image",
+      "multi-file"
+    ],
+    "modality": "image",
+    "hf_repo": "black-forest-labs/FLUX.2-klein-4B",
+    "hf_gguf": {
+      "repo": "leejet/FLUX.2-klein-4B-GGUF",
+      "file_template": "flux-2-klein-4b-Q4_0.gguf",
+      "diffusion_model": "flux-2-klein-4b-Q4_0.gguf",
+      "vae": "Comfy-Org/Flux-2-Klein-4B:split_files/vae/flux2-vae.safetensors",
+      "llm": "unsloth/Qwen3-4B-GGUF:Qwen3-4B-Q4_K_M.gguf"
+    },
+    "image": {
+      "default_steps": 4,
+      "default_size": [
+        1024,
+        1024
+      ],
+      "default_cfg_scale": 1.0,
+      "offload_to_cpu": true,
+      "diffusion_fa": true
+    },
+    "released": "2026-01"
+  },
+  {
+    "id": "ernie-image-turbo",
+    "name": "ERNIE-Image Turbo 8B",
+    "family": "ernie",
+    "params_b": 8.0,
+    "active_b": 8.0,
+    "is_moe": false,
+    "size_base_gb": 7.5,
+    "max_ctx": 0,
+    "license": "apache-2.0",
+    "tags": [
+      "image",
+      "text-to-image",
+      "multi-file"
+    ],
+    "modality": "image",
+    "hf_repo": "baidu/ERNIE-Image-Turbo",
+    "hf_gguf": {
+      "repo": "unsloth/ERNIE-Image-Turbo-GGUF",
+      "file_template": "ernie-image-turbo-Q4_K_M.gguf",
+      "diffusion_model": "ernie-image-turbo-Q4_K_M.gguf",
+      "vae": "Comfy-Org/ERNIE-Image:vae/flux2-vae.safetensors",
+      "llm": "unsloth/Ministral-3-3B-Instruct-2512-GGUF:Ministral-3-3B-Instruct-2512-Q4_K_M.gguf"
+    },
+    "image": {
+      "default_steps": 8,
+      "default_size": [
+        1024,
+        1024
+      ],
+      "default_cfg_scale": 1.0,
+      "offload_to_cpu": true,
+      "diffusion_fa": true,
+      "scheduler": "simple"
+    },
+    "released": "2026-04"
   }
 ]

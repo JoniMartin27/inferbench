@@ -354,7 +354,7 @@ def most_powerful_per_compression(
     quants = ["Q8_0", "Q6_K", "Q5_K_M", "Q4_K_M"]
     # Solo modelos con fuente GGUF descargable (lo que llama.cpp arranca de un click)
     models = sorted(
-        (m for m in load_models() if m.hf_gguf),
+        (m for m in load_models() if m.hf_gguf and not m.is_image),
         key=lambda m: m.params_b,
         reverse=True,
     )

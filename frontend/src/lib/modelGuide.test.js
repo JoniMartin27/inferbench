@@ -192,6 +192,7 @@ test("ficheros locales: qué es cada uno y a qué ficha corresponde", () => {
   assert.equal(localKind({ architecture: "llama" }), "model");
   assert.equal(localKind({ architecture: "clip", is_projector: true }), "projector");
   assert.equal(localKind({ architecture: "?" }), "part");
+  assert.equal(localKind({ architecture: "wan" }), "part");
   assert.equal(localKind({ architecture: null, error: "x" }), "broken");
   const file = { filename: "llama-3.2-1b-instruct-Q6_K.gguf", quant: "Q6_K" };
   assert.equal(catalogMatch(file, [model])?.id, "llama-3.2-1b");

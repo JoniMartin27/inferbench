@@ -128,10 +128,13 @@ Medido durante la grabación:
 | `Q6_K` (la recomendada) | 248 tok/s | 78/100 | 70 ms |
 | `Q4_K_M` | 320 tok/s | 72/100 | 62 ms |
 
-Medir y Comparar dicen lo mismo: `Q4_K_M` es más rápida y `Q6_K` acierta más. La gráfica estaba libre y
-la CPU, al 34 % de media en el minuto anterior.
+Medir y Comparar dicen lo mismo: `Q4_K_M` es más rápida y `Q6_K` acierta más. La gráfica estaba libre.
+La CPU iba al 34 % de media en el minuto anterior y al 44 % en la comprobación del grabador, algo por
+encima de su aviso; aun así las velocidades salieron estables (±7 tok/s).
 
-La toma es anterior al botón «Muy difíciles» del paso de las preguntas, que no sale en el GIF.
+La toma es anterior al examen de preguntas muy difíciles. Hoy el paso de las preguntas tiene un botón más
+y «Todas» cuenta más preguntas, y la ficha de la prueba añade «Acierto por tema». Las cifras y las
+conclusiones no cambian.
 
 ## Comprobar el resultado
 

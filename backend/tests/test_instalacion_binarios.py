@@ -442,6 +442,7 @@ async def test_sin_marcador_la_build_se_le_pregunta_al_binario(
     maquina("Windows")
     bm._llamacpp_dir().mkdir(parents=True)
     bm.llamacpp_binary_path().write_bytes(b"viejo")
+    bm.llamacpp_binary_path().chmod(0o755)
     r = types.SimpleNamespace(stdout=b"", stderr=salida)
     monkeypatch.setattr(bm.subprocess, "run", lambda *a, **k: r)
     assert bm.llamacpp_build() == build

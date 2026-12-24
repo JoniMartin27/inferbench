@@ -554,6 +554,14 @@ def _opts_pedidas(engine_opts: dict[str, Any] | None) -> dict[str, Any]:
     return {k: v for k, v in (engine_opts or {}).items() if v is not None and v != ""}
 
 
+def _ocupado_por_serve(loaded: dict[str, Any]) -> RuntimeError:
+    return RuntimeError(
+        f"llama.cpp is busy: the Serve tab is serving {loaded.get('model')} "
+        f"({loaded.get('quant')}). Stop it there before benchmarking another model "
+        f"or configuration."
+    )
+
+
 class BenchmarkRunner:
     """Orquesta una corrida con bootstrap automático y eventos SSE vía asyncio.Queue."""
 
@@ -954,11 +962,15 @@ class BenchmarkRunner:
             text = "Preparing llama.cpp…"
             if binary_manager.llamacpp_fully_installed():
                 text = f"{model.name} needs llama.cpp b{build} or newer: updating…"
-                # Windows no deja sustituir un ejecutable en marcha.
-                await asyncio.to_thread(native_runtime.stop, "llamacpp")
+            loaded = native_runtime.get_loaded("llamacpp") or {}
+            if native_runtime.status("llamacpp").state == "running" and loaded.get("served"):
+                raise _ocupado_por_serve(loaded)
             await self.emit({"type": "log", "level": "info", "text": text})
             await binary_manager.install_llamacpp(
-                progress=bin_progress, cancel_event=self.cancelled, min_build=build
+                progress=bin_progress,
+                cancel_event=self.cancelled,
+                min_build=build,
+                before_swap=lambda: asyncio.to_thread(native_runtime.stop, "llamacpp"),
             )
             await self.emit({"type": "log", "level": "success", "text": "Binary ready"})
         binary = binary_manager.llamacpp_binary_path()
@@ -1137,11 +1149,7 @@ class BenchmarkRunner:
                 servido.get(k) == v for k, v in opts.items()
             )
             if not same_model:
-                raise RuntimeError(
-                    f"llama.cpp is busy: the Serve tab is serving {loaded.get('model')} "
-                    f"({loaded.get('quant')}). Stop it there before benchmarking another model "
-                    f"or configuration."
-                )
+                raise _ocupado_por_serve(loaded)
         if st.state == "running" and not same_model:
             await self.emit(
                 {
@@ -1183,9 +1191,12 @@ class BenchmarkRunner:
             kv_in_ram = bool(req_opts.get("nkvo"))
             # El contexto manual del usuario manda, y las capas se calculan para él.
             ctx_pedido = req_opts.get("contextLen")
+            # `kv_bytes` cuenta la ventana deslizante recortada, y --swa-full la guarda entera:
+            # sin él se usa la fórmula de todas las capas, que nunca se queda corta.
+            swa_full = bool(req_opts.get("swaFull"))
             plan = await asyncio.to_thread(
                 plan_launch,
-                model,
+                model.model_copy(update={"kv_bytes": None}) if swa_full else model,
                 self.hw,
                 quant=self.req.quant,
                 kv_k=kv_k,

@@ -400,6 +400,34 @@ async def test_solo_se_actualiza_si_el_modelo_pide_una_build_mas_nueva(gh, maqui
     assert bm.llamacpp_build() == 200 and bm.llamacpp_ready(101)
 
 
+async def test_el_motor_se_para_con_la_version_nueva_ya_descargada(gh, maquina):
+    maquina("Windows")
+    gh.release("b100", _ASSETS_LLAMA)
+    await bm.install_llamacpp()
+    gh.releases.clear()
+    gh.release("b200", _ASSETS_LLAMA)
+    al_parar = []
+
+    async def para():
+        al_parar.append((len(gh.bajados), bm.llamacpp_build()))
+
+    await bm.install_llamacpp(min_build=101, before_swap=para)
+    assert al_parar == [(2, 100)] and bm.llamacpp_build() == 200
+    await bm.install_llamacpp(min_build=101, before_swap=para)
+    assert len(al_parar) == 1
+
+
+async def test_en_linux_no_se_cambia_una_compilacion_cuda_propia(gh, maquina, monkeypatch):
+    maquina("Linux")
+    bm._llamacpp_dir().mkdir(parents=True)
+    bm.llamacpp_binary_path().write_bytes(b"propio")
+    monkeypatch.setattr(bm, "llamacpp_fully_installed", lambda: True)
+    monkeypatch.setattr(bm, "llamacpp_build", lambda: 9090)
+    assert not bm.llamacpp_ready(9222)
+    (bm._llamacpp_dir() / "libggml-cuda.so").write_bytes(b"")
+    assert bm.llamacpp_ready(9222)
+
+
 @pytest.mark.parametrize(
     ("salida", "build"),
     [

@@ -10,7 +10,8 @@ Todos los cambios notables de InferBench. El formato sigue
 - **85 modelos nuevos** (211 en total), con lo publicado hasta diciembre de 2026: Qwen 3.5 a 4,
   Gemma 3n y 4, gpt-oss, Ministral 3, Mistral Small 4, Nemotron 3 y 3.5, Granite 4, LFM 2.5 y 3,
   GLM 4.7, OLMo 3… Hermes 3 70B, Command R+ y Qwen3 235B ya se pueden descargar.
-- **llama.cpp se actualiza solo** cuando el modelo elegido necesita una versión más nueva.
+- **llama.cpp se actualiza solo** cuando el modelo elegido necesita una versión más nueva, y se
+  avisa antes de empezar.
 - Fecha de publicación en la ficha de cada modelo y orden «Más nuevo primero».
 - **Módulos activables** en Ajustes → Funciones y endpoints `GET /api/modules` y `PUT /api/modules/{id}`.
   Cada función de la app se enciende o se apaga, arrastrando sus dependencias. Ver
@@ -21,7 +22,7 @@ Todos los cambios notables de InferBench. El formato sigue
 
 ### Cambiado
 - Las recomendaciones ponen primero los modelos publicados en el último año.
-- Las pruebas con motores locales piden al modelo que conteste sin razonar antes; en las APIs se
+- Las pruebas con llama.cpp, Ollama, vLLM y SGLang piden al modelo que conteste sin razonar antes; en las APIs se
   deja sitio aparte para el razonamiento. Las notas de los modelos que razonan no se pueden
   comparar con las de versiones anteriores.
 - **Interfaz nueva**, organizada por lo que quieres hacer: Inicio, Modelos, Medir, Resultados y

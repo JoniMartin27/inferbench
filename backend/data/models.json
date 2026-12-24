@@ -153,7 +153,7 @@
     "n_head": 64,
     "n_head_kv": 8,
     "head_dim": 128,
-    "released": "2024-11"
+    "released": "2024-12"
   },
   {
     "id": "qwen2.5-0.5b",
@@ -967,7 +967,7 @@
     "n_head": 40,
     "n_head_kv": 10,
     "head_dim": 128,
-    "released": "2024-12"
+    "released": "2025-01"
   },
   {
     "id": "deepseek-r1-distill-qwen-1.5b",
@@ -1221,7 +1221,7 @@
     "n_head": 48,
     "n_head_kv": 4,
     "head_dim": 128,
-    "released": "2024-02"
+    "released": "2024-03"
   },
   {
     "id": "command-r-35b",
@@ -1300,7 +1300,7 @@
     "n_head": 32,
     "n_head_kv": 8,
     "head_dim": 128,
-    "released": "2024-07"
+    "released": "2024-08"
   },
   {
     "id": "hermes-3-70b",
@@ -1328,7 +1328,7 @@
     },
     "kv_bytes": 327680,
     "min_llamacpp": 3608,
-    "released": "2024-07"
+    "released": "2024-08"
   },
   {
     "id": "nemotron-70b",
@@ -1407,7 +1407,7 @@
     "n_head": 8,
     "n_head_kv": 4,
     "head_dim": 256,
-    "released": "2025-02"
+    "released": "2025-03"
   },
   {
     "id": "gemma-3-12b",
@@ -1894,7 +1894,7 @@
     "n_head": 32,
     "n_head_kv": 2,
     "head_dim": 128,
-    "released": "2024-06"
+    "released": "2024-08"
   },
   {
     "id": "falcon3-7b",
@@ -1919,7 +1919,7 @@
     "n_head": 12,
     "n_head_kv": 4,
     "head_dim": 256,
-    "released": "2024-11"
+    "released": "2024-12"
   },
   {
     "id": "falcon3-10b",
@@ -2174,7 +2174,7 @@
     "n_head": 32,
     "n_head_kv": 8,
     "head_dim": 128,
-    "released": "2024-06"
+    "released": "2024-07"
   },
   {
     "id": "yi-coder-9b",
@@ -2199,7 +2199,7 @@
     "n_head": 32,
     "n_head_kv": 4,
     "head_dim": 128,
-    "released": "2024-08"
+    "released": "2024-09"
   },
   {
     "id": "opencoder-8b",
@@ -2274,7 +2274,7 @@
     "n_head": 32,
     "n_head_kv": 8,
     "head_dim": 128,
-    "released": "2024-04"
+    "released": "2024-05"
   },
   {
     "id": "dolphin3-llama3.1-8b",
@@ -2300,7 +2300,7 @@
     "n_head": 32,
     "n_head_kv": 8,
     "head_dim": 128,
-    "released": "2024-12"
+    "released": "2025-01"
   },
   {
     "id": "nemotron-mini-4b",
@@ -2558,7 +2558,7 @@
     "n_head": 16,
     "n_head_kv": 16,
     "head_dim": 256,
-    "released": "2024-03"
+    "released": "2024-04"
   },
   {
     "id": "deepseek-coder-6.7b",
@@ -2583,7 +2583,7 @@
     "n_head": 32,
     "n_head_kv": 32,
     "head_dim": 128,
-    "released": "2023-10"
+    "released": "2023-11"
   },
   {
     "id": "deepseek-coder-33b",
@@ -2836,7 +2836,7 @@
     "n_head": 48,
     "n_head_kv": 8,
     "head_dim": 128,
-    "released": "2024-07"
+    "released": "2024-08"
   },
   {
     "id": "internlm2.5-1.8b",
@@ -2861,7 +2861,7 @@
     "n_head": 16,
     "n_head_kv": 8,
     "head_dim": 128,
-    "released": "2024-07"
+    "released": "2024-08"
   },
   {
     "id": "phi-2",
@@ -2962,7 +2962,7 @@
     "n_head": 12,
     "n_head_kv": 2,
     "head_dim": 128,
-    "released": "2025-01"
+    "released": "2025-02"
   },
   {
     "id": "openthinker-7b",
@@ -3261,7 +3261,7 @@
     "min_llamacpp": 9222,
     "hf_repo": "Qwen/Qwen3.5-0.8B",
     "ollama_tag": "qwen3.5:0.8b",
-    "released": "2026-02"
+    "released": "2026-03"
   },
   {
     "id": "qwen3.5-2b",
@@ -3292,7 +3292,7 @@
     "min_llamacpp": 9222,
     "hf_repo": "Qwen/Qwen3.5-2B",
     "ollama_tag": "qwen3.5:2b",
-    "released": "2026-02"
+    "released": "2026-03"
   },
   {
     "id": "qwen3.5-4b",
@@ -3653,7 +3653,7 @@
     "min_llamacpp": 8182,
     "hf_repo": "Qwen/Qwen3-Coder-Next",
     "ollama_tag": "qwen3-coder-next",
-    "released": "2026-01"
+    "released": "2026-02"
   },
   {
     "id": "qwen3-next-80b-a3b",
@@ -3803,7 +3803,7 @@
     "min_llamacpp": 6888,
     "hf_repo": "Qwen/Qwen3-VL-30B-A3B-Instruct",
     "ollama_tag": "qwen3-vl:30b",
-    "released": "2025-09"
+    "released": "2025-10"
   },
   {
     "id": "qwen3-vl-32b",
@@ -3860,7 +3860,7 @@
     "min_llamacpp": 6172,
     "hf_repo": "google/gemma-3-270m-it",
     "ollama_tag": "gemma3:270m",
-    "released": "2025-07"
+    "released": "2025-08"
   },
   {
     "id": "gemma-3n-e2b",
@@ -3950,7 +3950,7 @@
     "min_llamacpp": 8746,
     "hf_repo": "google/gemma-4-E2B-it",
     "ollama_tag": "gemma4:e2b",
-    "released": "2026-03"
+    "released": "2026-04"
   },
   {
     "id": "gemma-4-e4b",
@@ -3982,7 +3982,7 @@
     "min_llamacpp": 8746,
     "hf_repo": "google/gemma-4-E4B-it",
     "ollama_tag": "gemma4:e4b",
-    "released": "2026-03"
+    "released": "2026-04"
   },
   {
     "id": "gemma-4-12b",
@@ -4014,7 +4014,7 @@
     "min_llamacpp": 9496,
     "hf_repo": "google/gemma-4-12B-it",
     "ollama_tag": "gemma4:12b",
-    "released": "2026-05"
+    "released": "2026-06"
   },
   {
     "id": "gemma-4-26b-a4b",
@@ -4048,7 +4048,7 @@
     "min_llamacpp": 8746,
     "hf_repo": "google/gemma-4-26B-A4B-it",
     "ollama_tag": "gemma4:26b",
-    "released": "2026-03"
+    "released": "2026-04"
   },
   {
     "id": "gemma-4-31b",
@@ -4080,7 +4080,7 @@
     "min_llamacpp": 8746,
     "hf_repo": "google/gemma-4-31B-it",
     "ollama_tag": "gemma4:31b",
-    "released": "2026-03"
+    "released": "2026-04"
   },
   {
     "id": "gpt-oss-20b",
@@ -4174,7 +4174,7 @@
     "min_llamacpp": 7273,
     "hf_repo": "mistralai/Ministral-3-3B-Instruct-2512",
     "ollama_tag": "ministral-3:3b",
-    "released": "2025-10"
+    "released": "2025-12"
   },
   {
     "id": "ministral-3-8b",
@@ -4204,7 +4204,7 @@
     "min_llamacpp": 7273,
     "hf_repo": "mistralai/Ministral-3-8B-Instruct-2512",
     "ollama_tag": "ministral-3:8b",
-    "released": "2025-10"
+    "released": "2025-12"
   },
   {
     "id": "ministral-3-14b",
@@ -4234,7 +4234,7 @@
     "min_llamacpp": 7273,
     "hf_repo": "mistralai/Ministral-3-14B-Instruct-2512",
     "ollama_tag": "ministral-3:14b",
-    "released": "2025-10"
+    "released": "2025-12"
   },
   {
     "id": "ministral-3-14b-reasoning",
@@ -4264,7 +4264,7 @@
     "kv_bytes": 163840,
     "min_llamacpp": 7273,
     "hf_repo": "mistralai/Ministral-3-14B-Reasoning-2512",
-    "released": "2025-10"
+    "released": "2025-12"
   },
   {
     "id": "devstral-small-2-24b",
@@ -4291,7 +4291,7 @@
     "min_llamacpp": 7335,
     "hf_repo": "mistralai/Devstral-Small-2-24B-Instruct-2512",
     "ollama_tag": "devstral-small-2:24b",
-    "released": "2025-11"
+    "released": "2025-12"
   },
   {
     "id": "magistral-small-24b",
@@ -4384,7 +4384,7 @@
     "kv_bytes": 41472,
     "min_llamacpp": 8388,
     "hf_repo": "mistralai/Mistral-Small-4-119B-2603",
-    "released": "2026-01"
+    "released": "2026-03"
   },
   {
     "id": "mistral-medium-3.5-128b",
@@ -4418,7 +4418,7 @@
     "min_llamacpp": 9010,
     "hf_repo": "mistralai/Mistral-Medium-3.5-128B",
     "ollama_tag": "mistral-medium-3.5:128b",
-    "released": "2026-03"
+    "released": "2026-04"
   },
   {
     "id": "nemotron-3-nano-4b",
@@ -4458,7 +4458,7 @@
     "is_moe": true,
     "size_base_gb": 83.5,
     "max_ctx": 1048576,
-    "license": "nvidia-open-model-license",
+    "license": "nvidia-nemotron-open-model-license",
     "tags": [
       "chat",
       "reasoning",
@@ -4488,7 +4488,7 @@
     "is_moe": true,
     "size_base_gb": 294.6,
     "max_ctx": 1048576,
-    "license": "nvidia-open-model-license",
+    "license": "nvidia-nemotron-open-model-license",
     "tags": [
       "chat",
       "reasoning",
@@ -4595,7 +4595,7 @@
     "min_llamacpp": 6706,
     "hf_repo": "ibm-granite/granite-4.0-micro",
     "ollama_tag": "granite4:micro",
-    "released": "2025-09"
+    "released": "2025-10"
   },
   {
     "id": "granite-4.0-h-tiny",
@@ -4624,7 +4624,7 @@
     "min_llamacpp": 6706,
     "hf_repo": "ibm-granite/granite-4.0-h-tiny",
     "ollama_tag": "granite4:tiny-h",
-    "released": "2025-09"
+    "released": "2025-10"
   },
   {
     "id": "granite-4.2-3b",
@@ -4843,7 +4843,7 @@
     "kv_bytes": 16384,
     "min_llamacpp": 10262,
     "hf_repo": "LiquidAI/LFM2.5-2.6B",
-    "released": "2026-07"
+    "released": "2026-08"
   },
   {
     "id": "lfm2.5-8b-a1b",
@@ -5043,7 +5043,7 @@
     "kv_bytes": 188416,
     "min_llamacpp": 7717,
     "hf_repo": "zai-org/GLM-4.5-Air",
-    "released": "2025-07"
+    "released": "2025-08"
   },
   {
     "id": "glm-4.6v-flash",
@@ -5270,7 +5270,7 @@
     "min_llamacpp": 5242,
     "hf_repo": "microsoft/Phi-4-mini-reasoning",
     "ollama_tag": "phi4-mini-reasoning",
-    "released": "2025-04"
+    "released": "2025-05"
   },
   {
     "id": "phi-4-reasoning-plus",
@@ -5298,7 +5298,7 @@
     "min_llamacpp": 5242,
     "hf_repo": "microsoft/Phi-4-reasoning-plus",
     "ollama_tag": "phi4-reasoning:plus",
-    "released": "2025-04"
+    "released": "2025-05"
   },
   {
     "id": "seed-oss-36b",
@@ -5502,7 +5502,7 @@
     "kv_bytes": 28672,
     "min_llamacpp": 12951,
     "hf_repo": "openbmb/MiniCPM5-15B-A2.5B",
-    "released": "2026-11"
+    "released": "2026-12"
   },
   {
     "id": "nanbeige4.3-3b",
@@ -5556,7 +5556,7 @@
     "kv_bytes": 163840,
     "min_llamacpp": 10087,
     "hf_repo": "poolside/Laguna-XS-2.1",
-    "released": "2026-06"
+    "released": "2026-07"
   },
   {
     "id": "flint-1.1",
@@ -5756,6 +5756,6 @@
     "kv_bytes": 66912,
     "min_llamacpp": 12843,
     "hf_repo": "tencent/Hy4-flash",
-    "released": "2026-11"
+    "released": "2026-12"
   }
 ]

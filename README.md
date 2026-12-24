@@ -299,9 +299,9 @@ Por defecto, basadas en `core/optimizer.py`:
 - **Código**: Code Llama, CodeGemma, StarCoder2, Yi-Coder, OpenCoder, Stable Code
 - **Más**: GLM 4 → 4.7, OLMo 2 → 3.1, SmolLM 2 y 3, Falcon3, EXAONE, InternLM, Aya/Command-R (Cohere), Hy4, Ornith, Seed-OSS, SOLAR, Zephyr…
 
-Cada modelo lleva la versión mínima de llama.cpp que necesita (`min_llamacpp`): si la instalada es anterior, se actualiza sola antes de arrancarlo. Las recomendaciones ponen primero los publicados en el último año.
+Los modelos recientes llevan la versión mínima de llama.cpp que necesitan (`min_llamacpp`): si la instalada es anterior, la app avisa y la actualiza antes de arrancarlos. Las recomendaciones ponen primero los publicados en el último año.
 
-Muchos modelos actuales razonan antes de contestar. En las pruebas con motores locales se les pide que no lo hagan, para que los tokens de cada pregunta sean de la respuesta; en las APIs se les deja sitio aparte. Lo mismo al conversar desde la app o por MCP; quien se conecte al endpoint del motor decide por su cuenta.
+Muchos modelos actuales razonan antes de contestar. En las pruebas con llama.cpp, Ollama, vLLM y SGLang se les pide que no lo hagan, para que los tokens de cada pregunta sean de la respuesta; en las APIs se les deja sitio aparte. Lo mismo al conversar desde la app o por MCP; quien se conecte al endpoint del motor decide por su cuenta.
 
 > **Sin datos inventados.** Cada entrada se verifica contra HuggingFace antes de añadirse: el repo GGUF existe, el `file_template` se deriva de los archivos reales publicados y se comprueba que el `Q4_K_M` resuelve. La herramienta está en `backend/scripts/` (`verify_models.py` + `merge_models.py` + `enrich_dates.py`); ejecútala para ampliar el catálogo de forma segura. Los modelos enormes partidos en **shards** (`-00001-of-000NN.gguf`, p.ej. DeepSeek-V3, Llama 4 70B+) también se soportan: el catálogo marca `hf_gguf.multipart` y la descarga junta todos los shards (llama.cpp carga las hermanas del mismo directorio).
 
@@ -659,7 +659,7 @@ instalaciones donde quedaron mal marcadas.
 | **Bonus** | **Params reales** de GGUFs locales desde metadata (independiente del quant) | ✅ |
 | **Bonus** | **Compresión KV explicada** + tabla de modelos más potentes por compresión | ✅ |
 | **Bonus** | **Calidad offline basada en referencia** + **LLM-judge** (local / API) | ✅ |
-| **Bonus** | **KV-cache exacta** desde metadata (capta GQA/MQA, capas híbridas y ventana deslizante) en 209/209 modelos de texto del catálogo | ✅ |
+| **Bonus** | **KV-cache calculada** desde metadata en los 209 modelos de texto del catálogo: capta GQA/MQA y, en los que traen `kv_bytes`, las capas híbridas y la ventana deslizante | ✅ |
 | **Bonus** | **Visión real (multimodal)**: descarga `mmproj`, `--mmproj` en llama-server y prompt con imagen real | ✅ |
 | **Bonus** | **Modo Serve / MCP**: sirve un modelo cuantizado óptimo de forma residente y lo expone por MCP (stdio + HTTP) a Claude Desktop / Cursor | ✅ |
 | **Bonus** | **Generación de imagen** local vía stable-diffusion.cpp: sirve un modelo de imagen y genera (`POST /api/serve/generate` + tool MCP `generate_image`) | ✅ |

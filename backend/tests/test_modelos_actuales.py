@@ -14,6 +14,7 @@ from core.benchmark import API_THINKING_TOKENS, BenchmarkRequest, BenchmarkRunne
 from core.compat import kv_per_token_mb_f16
 from core.gguf_reader import kv_bytes_per_token
 from core.models_catalog import load_models
+from scripts.enrich_dates import publicado
 
 # --- KV-cache: solo cuentan las capas que la guardan -------------------------------------
 
@@ -223,6 +224,23 @@ async def test_el_juez_tambien_se_adapta(monkeypatch, engine, url, esperado):
     assert await bm._llm_judge_score(p, "respuesta", url, "m", {}, engine) == 80
     cuerpo = enviados[0]
     assert {k: v for k, v in cuerpo.items() if k not in ("model", "messages", "stream")} == esperado
+
+
+@pytest.mark.parametrize(
+    ("original", "gguf", "fecha"),
+    [
+        ("2025-10", "2025-12", "2025-12"),  # creado en privado y publicado con su GGUF
+        ("2025-12", "2026-01", "2026-01"),
+        ("2024-07", "2024-07", "2024-07"),
+        ("2025-01", "2025-05", "2025-01"),  # GGUF hecho mucho después
+        ("2025-05", "2025-04", "2025-05"),
+        (None, "2025-05", "2025-05"),
+        ("2025-05", None, "2025-05"),
+        (None, None, None),
+    ],
+)
+def test_fecha_de_publicacion(original, gguf, fecha):
+    assert publicado(original, gguf) == fecha
 
 
 async def _conversar(monkeypatch, mensaje: dict) -> tuple[dict, dict]:

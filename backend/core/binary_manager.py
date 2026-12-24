@@ -21,7 +21,7 @@ import time
 import uuid
 import zipfile
 from pathlib import Path
-from typing import Awaitable, Callable
+from typing import Any, Awaitable, Callable
 from urllib.parse import urlparse
 
 import httpx
@@ -206,7 +206,13 @@ def llamacpp_ready(min_build: int | None = None) -> bool:
     if not llamacpp_fully_installed():
         return False
     build = llamacpp_build() if min_build else None
-    return build is None or build >= (min_build or 0)
+    if build is None or build >= (min_build or 0):
+        return True
+    if not _wants_cuda(_llamacpp_variant_terms()) and any(_llamacpp_dir().glob("*ggml-cuda*")):
+        # Compilada con CUDA por el usuario donde solo sabemos bajar la de CPU (Linux).
+        logger.warning(f"llama.cpp b{build} es anterior a la b{min_build} que pide el modelo")
+        return True
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -552,6 +558,7 @@ async def _install_engine(
     progress: ProgressCb,
     cancel_event: asyncio.Event | None,
     ready: Callable[[], bool],
+    before_swap: Callable[[], Awaitable[Any]] | None = None,
 ) -> Path:
     """Instala un motor en `target` si `ready` dice que hace falta. Devuelve la ruta al binario.
 
@@ -588,6 +595,8 @@ async def _install_engine(
                         )
                 info = {"release": tag, "asset": main["name"], "wanted_cuda": _wants_cuda(wanted)}
                 await run_in_thread(_finish_staging, root, cudart_root, exe_names, info)
+                if before_swap:
+                    await before_swap()
                 await run_in_thread(_replace_dir, root, target, staging / "old")
             finally:
                 await asyncio.to_thread(shutil.rmtree, staging, ignore_errors=True)
@@ -602,11 +611,13 @@ async def install_llamacpp(
     progress: ProgressCb = None,
     cancel_event: asyncio.Event | None = None,
     min_build: int | None = None,
+    before_swap: Callable[[], Awaitable[Any]] | None = None,
 ) -> Path:
     """Descarga y extrae llama.cpp si no existe, o si es anterior a `min_build`.
 
     Solo se actualiza cuando un modelo lo pide: cambiar de motor entre dos mediciones las hace
-    menos comparables. Con el motor en marcha falla en Windows: páralo antes.
+    menos comparables. Windows no deja sustituir un ejecutable en marcha: páralo en
+    `before_swap`, que corre con todo ya descargado. Si la descarga falla, sigue en pie.
 
     Para builds CUDA, descarga ADEMÁS el zip cudart con las DLLs del runtime CUDA.
     Sin esas DLLs, ggml-cuda.dll falla al cargar y el motor cae a CPU silenciosamente.
@@ -625,6 +636,7 @@ async def install_llamacpp(
         progress=progress,
         cancel_event=cancel_event,
         ready=lambda: llamacpp_ready(min_build),
+        before_swap=before_swap,
     )
 
 

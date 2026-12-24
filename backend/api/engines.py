@@ -40,6 +40,8 @@ class EngineSummary(BaseModel):
     status: native_runtime.ProcessStatus | docker_mgr.ContainerStatus | None = None
     runtimes: list[RuntimeAvailability] = []
     installing: dict | None = None  # último progreso de la instalación en marcha
+    # llama.cpp: build instalada, para avisar antes si el modelo pide otra (min_llamacpp).
+    build: int | None = None
 
 
 def _binary_avail(ready_full: bool, exe_only: bool) -> RuntimeAvailability:
@@ -162,6 +164,11 @@ def _summarize(engine) -> EngineSummary:
         status=_engine_status(engine),
         runtimes=_runtime_avail(engine.meta),
         installing=(inst.last or {}) if (inst := _INSTALLS.get(engine.meta.id)) else None,
+        build=(
+            binary_manager.llamacpp_build()
+            if engine.meta.id == "llamacpp" and binary_manager.llamacpp_installed()
+            else None
+        ),
     )
 
 

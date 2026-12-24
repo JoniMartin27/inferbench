@@ -14,7 +14,7 @@ const KNOWN_DETAILS = [
   [/run is still in progress/i, "runInProgress"],
   [/No configuration of .* fits on this hardware/i, "noFit"],
   [/does not fit in the VRAM available|out of memory|not enough (free )?VRAM/i, "noVram"],
-  [/^Engine not ready after/i, "loadTimeout"],
+  [/Engine not ready after/i, "loadTimeout"],
   [/None of the quantizations .* is published/i, "notPublished"],
   [/API key is empty/i, "keyEmpty"],
   [/must (end|point).*\.gguf|UNC paths?/i, "ggufPath"],

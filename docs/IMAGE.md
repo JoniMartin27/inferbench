@@ -132,10 +132,10 @@ Igual que en texto, el quant baja la VRAM a cambio de calidad:
 
 ---
 
-## Archivos auxiliares de FLUX
+## Archivos auxiliares
 
-Los modelos SD1.x / SD-Turbo / SDXL suelen ser **un único archivo**. **FLUX**, en cambio,
-necesita **archivos auxiliares** además del modelo de difusión (mismo patrón generalizado que
+Los modelos SD1.x / SD-Turbo / SDXL suelen ser **un único archivo**. Los demás
+necesitan **archivos auxiliares** además del modelo de difusión (mismo patrón generalizado que
 el `mmproj` de los modelos de visión):
 
 El modelo `flux.1-schnell-q4` del catálogo toma **los cuatro archivos del MISMO repo**
@@ -150,7 +150,7 @@ El modelo `flux.1-schnell-q4` del catálogo toma **los cuatro archivos del MISMO
 
 InferBench descarga estos auxiliares junto al modelo (igual que descarga el `mmproj` de un
 modelo de visión, vía `model_manager.ensure_all_aux`) y le pasa cada uno a `sd-server` por su
-flag correspondiente (`--diffusion-model` / `--t5xxl` / `--clip_l` / `--vae`). Si falta alguno,
+flag correspondiente (`--diffusion-model` / `--t5xxl` / `--clip_l` / `--vae` / `--llm`). Si falta alguno,
 el modelo no puede arrancar y la app lo reporta con un error claro (sin números inventados).
 
 ---
@@ -188,9 +188,10 @@ Una sola GPU que también pinta el escritorio tiene margen limitado. Baja la **r
 (usa 512×512), reduce **steps**, elige un quant **menor** (Q4) o sirve un modelo **más
 ligero** (SD1.5 en vez de SDXL/FLUX). No fuerces resoluciones que no caben.
 
-### FLUX no arranca (faltan auxiliares)
+### El modelo no arranca (faltan auxiliares)
 
-FLUX necesita los 4 archivos (diffusion + t5xxl + clip_l + vae). Si la descarga de alguno
+FLUX.1 necesita 4 archivos (diffusion + t5xxl + clip_l + vae); Z-Image, FLUX.2 y ERNIE-Image, 3
+(diffusion + llm + vae). Si la descarga de alguno
 falló, el modelo no puede servirse. Reintenta la carga (las descargas son resilientes con
 reanudación) o empieza por un modelo single-file (SD1.5) para validar el flujo.
 

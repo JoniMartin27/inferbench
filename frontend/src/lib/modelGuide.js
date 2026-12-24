@@ -226,12 +226,14 @@ export function runsOfModel(history, model) {
 
 /*
   model: se puede medir. projector: la parte que permite ver imágenes. part: pieza de un modelo
-  de imagen (no declara ninguna arquitectura de texto). broken: no se ha podido leer.
+  de imagen o vídeo (ERNIE-Image, por ejemplo, declara «wan»). broken: no se ha podido leer.
 */
+const PART_ARCH =
+  /^(\?|t5|t5encoder|clip|flux|sd\d*|sdxl|unet|wan|ltxv|qwen_image|lumina2|hunyuan-video|hidream|cosmos|auraflow)$/i;
 export function localKind(file) {
   if (file.error) return "broken";
   if (file.is_projector) return "projector";
-  if (!file.architecture || /^(\?|t5|t5encoder|clip|flux|sd\d*|sdxl|unet)$/i.test(file.architecture)) return "part";
+  if (!file.architecture || PART_ARCH.test(file.architecture)) return "part";
   return "model";
 }
 

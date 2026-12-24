@@ -5779,7 +5779,7 @@
       "repo": "leejet/Z-Image-Turbo-GGUF",
       "file_template": "z_image_turbo-Q4_K.gguf",
       "diffusion_model": "z_image_turbo-Q4_K.gguf",
-      "vae": "Comfy-Org/z_image_turbo:split_files/vae/ae.safetensors",
+      "vae": "Comfy-Org/Z-Image-Turbo:split_files/vae/ae.safetensors",
       "llm": "unsloth/Qwen3-4B-Instruct-2507-GGUF:Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
     },
     "image": {
@@ -5815,7 +5815,7 @@
       "repo": "leejet/FLUX.2-klein-4B-GGUF",
       "file_template": "flux-2-klein-4b-Q4_0.gguf",
       "diffusion_model": "flux-2-klein-4b-Q4_0.gguf",
-      "vae": "Comfy-Org/flux2-klein-4B:split_files/vae/flux2-vae.safetensors",
+      "vae": "Comfy-Org/Flux-2-Klein-4B:split_files/vae/flux2-vae.safetensors",
       "llm": "unsloth/Qwen3-4B-GGUF:Qwen3-4B-Q4_K_M.gguf"
     },
     "image": {

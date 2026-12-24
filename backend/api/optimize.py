@@ -151,6 +151,9 @@ def _recommendations(top: int, quality_floor: bool) -> list[RecommendationRow]:
     rows: list[RecommendationRow] = []
 
     for model in load_models():
+        # Las cuentas son de modelos de texto y los motores también: uno de imagen no los usa.
+        if model.is_image:
+            continue
         best_per_engine: dict[str, OptimalConfig] = {}
         for eng_id in local_engine_ids:
             floor = QUALITY_FLOOR.get(eng_id) if quality_floor else None

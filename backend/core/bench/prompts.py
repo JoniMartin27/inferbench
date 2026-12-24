@@ -109,6 +109,18 @@ def _find_local_mmproj(folder: Path) -> Path | None:
     return None
 
 
+# Cómo pedirle a cada motor que conteste sin razonar antes. Las pruebas dan entre 48 y 640
+# tokens: MEDIDO en Qwen3-8B y Qwen3.5-0.8B, se gastaban enteros en el razonamiento y la
+# respuesta llegaba vacía. A los que no saben razonar no les afecta.
+_SIN_PLANTILLA = {"chat_template_kwargs": {"enable_thinking": False}}
+NO_THINKING: dict[str, dict[str, Any]] = {
+    "llamacpp": _SIN_PLANTILLA,
+    "vllm": _SIN_PLANTILLA,
+    "sglang": _SIN_PLANTILLA,
+    "ollama": {"reasoning_effort": "none"},
+}
+
+
 def _build_chat_body(
     model_id_for_engine: str, prompt: Prompt, sampling: dict[str, Any]
 ) -> dict[str, Any]:

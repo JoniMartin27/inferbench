@@ -55,6 +55,12 @@ export const formatDateTime = (ts, lang = "es") =>
     ? new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "short" }).format(toDate(ts))
     : NO_DATA;
 
+// «2026-03» → «marzo de 2026».
+export const formatMonth = (month, lang = "es") =>
+  month
+    ? new Intl.DateTimeFormat(lang, { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${month}-01`))
+    : NO_DATA;
+
 const STEPS = [
   ["year", 31536000],
   ["month", 2592000],

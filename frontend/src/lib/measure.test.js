@@ -10,6 +10,7 @@ import {
   defaultComparison,
   downloadGb,
   engineState,
+  updatesEngine,
   isOnDisk,
   launchPlan,
   pickModel,
@@ -171,6 +172,16 @@ test("llama.cpp se instala solo; Ollama y Docker, no", () => {
   assert.equal(engineState(engine("vllm", [docker(false, "startDockerDesktop")])).state, "dockerOff");
   assert.equal(engineState(engine("vllm", [docker(false, null)])).state, "dockerMissing");
   assert.equal(engineState(engine("openai", [])).state, "cloud");
+});
+
+test("se avisa de que el motor se actualiza solo si el modelo lo pide", () => {
+  const llama = (build, ready = true) => ({ ...engine("llamacpp", [native(ready)]), build });
+  assert.equal(updatesEngine(llama(9090), { min_llamacpp: 9222 }), true);
+  assert.equal(updatesEngine(llama(9222), { min_llamacpp: 9222 }), false);
+  assert.equal(updatesEngine(llama(9090), {}), false);
+  assert.equal(updatesEngine(llama(null), { min_llamacpp: 9222 }), false); // versión desconocida: no se toca
+  assert.equal(updatesEngine(llama(9090, false), { min_llamacpp: 9222 }), false); // eso ya es instalar
+  assert.equal(updatesEngine(undefined, { min_llamacpp: 9222 }), false);
 });
 
 test("lo que ya está en disco no se cuenta como descarga", () => {

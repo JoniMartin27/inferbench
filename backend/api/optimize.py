@@ -15,7 +15,7 @@ from core.model_manager import (
     hf_repo_exists,
     ollama_model_exists,
 )
-from core.models_catalog import Model, get_model, load_models
+from core.models_catalog import Model, get_model, load_models, recent_since
 from core.optimizer import (
     ENGINE_QUANTS,
     QUALITY_FLOOR,
@@ -201,8 +201,16 @@ def _recommendations(top: int, quality_floor: bool) -> list[RecommendationRow]:
             )
         )
 
-    # Ordenar: status (ok > moe > partial > cpu > disk), luego params_b desc
-    rows.sort(key=lambda r: (_STATUS_RANK.get(r.config.status, 9), -r.model.params_b))
+    # Por status (ok > moe > partial > cpu > disk) y, dentro, los del último año primero: solo
+    # por tamaño, un 9B de 2024 tapaba a los 8B actuales, que contestan mejor.
+    desde = recent_since()
+    rows.sort(
+        key=lambda r: (
+            _STATUS_RANK.get(r.config.status, 9),
+            (r.model.released or "") < desde,
+            -r.model.params_b,
+        )
+    )
     return rows[:top]
 
 

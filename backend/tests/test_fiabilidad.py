@@ -22,10 +22,11 @@ from sqlalchemy import text
 import api.benchmark as bench_api
 import core.benchmark as bm
 import db
-from core import native_runtime, optimizer, serve
+from core import compat, native_runtime, optimizer, serve
 from core.bench import code_exec
 from core.benchmark import BenchmarkRequest, BenchmarkRunner, _quality_code
 from core.hardware import GPUInfo, detect_hardware
+from core.models_catalog import load_models
 from main import app
 
 client = TestClient(app)
@@ -366,6 +367,49 @@ def test_no_se_mata_en_silencio_un_modelo_servido(motor_falso, tmp_path):
     with pytest.raises(RuntimeError, match="Serve"):
         _arrancar(tmp_path / "a.gguf")
     assert motor_falso.paradas == 0 and not motor_falso.arranques
+
+
+@pytest.mark.parametrize("servido", [True, False])
+def test_actualizar_el_motor_no_mata_un_modelo_servido(motor_falso, monkeypatch, servido):
+    motor_falso.vivo = True
+    native_runtime.set_loaded("llamacpp", {"model": "qwen", "quant": "Q4_K_M", "served": servido})
+    pasos = []
+
+    async def instala(*, before_swap, **_k):
+        pasos.append(("descarga", motor_falso.paradas))
+        await before_swap()
+        raise RuntimeError("fin de la prueba")
+
+    monkeypatch.setattr(bm.binary_manager, "llamacpp_ready", lambda _b: False)
+    monkeypatch.setattr(bm.binary_manager, "install_llamacpp", instala)
+    r = _runner(engine="llamacpp", model="qwen3.5-0.8b", quant="Q4_K_M")
+    with pytest.raises(RuntimeError, match="Serve" if servido else "fin de la prueba"):
+        asyncio.run(r._bootstrap_llamacpp())
+    # El de Serve ni se toca; el de otra prueba se para, pero con la descarga ya hecha.
+    assert (pasos, motor_falso.paradas) == (([], 0) if servido else ([("descarga", 0)], 1))
+
+
+def test_swa_full_no_planifica_con_la_ventana_recortada(motor_falso, tmp_path, monkeypatch):
+    vistos = []
+    real = bm.plan_launch
+    monkeypatch.setattr(
+        bm, "plan_launch", lambda m, *a, **k: vistos.append(m.kv_bytes) or real(m, *a, **k)
+    )
+    modelo = bm.get_model("gemma-4-e4b")
+    assert modelo.kv_bytes
+    for opts in ({}, {"swaFull": True}):
+        r = _runner(engine="llamacpp", model=modelo.id, quant="Q4_K_M", engine_opts=opts)
+        asyncio.run(
+            r._start_engine_with_path(modelo, tmp_path / "g.gguf", Path("llama-server"), None)
+        )
+    assert vistos == [modelo.kv_bytes, None]
+
+
+def test_swa_full_nunca_planifica_con_menos_memoria():
+    for m in load_models():
+        assert compat.kv_per_token_mb_f16(compat.with_full_window(m)) >= (
+            compat.kv_per_token_mb_f16(m)
+        ), m.id
 
 
 def test_serve_no_pisa_un_benchmark_en_marcha():

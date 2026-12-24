@@ -23,6 +23,7 @@ from loguru import logger
 
 from . import binary_manager, model_manager, native_runtime
 from .bench.engine_wait import wait_engine_ready as _wait_engine_ready
+from .bench.prompts import NO_THINKING
 from .hardware import HardwareInfo, detect_hardware
 from .models_catalog import ImageSpec, Model, get_model
 from .optimizer import OptimalConfig, get_optimal_config, plan_launch, quant_candidates
@@ -332,8 +333,12 @@ class ServeManager:
                 self.progress = evt.get("pct")
                 self.message = f"Binary: {evt.get('phase', 'downloading')}"
 
-            if not binary_manager.llamacpp_fully_installed():
-                await binary_manager.install_llamacpp(progress=bin_progress)
+            build = model.min_llamacpp
+            if not await asyncio.to_thread(binary_manager.llamacpp_ready, build):
+                if binary_manager.llamacpp_fully_installed():
+                    # Windows no deja sustituir un ejecutable en marcha.
+                    await self._clear_gpu()
+                await binary_manager.install_llamacpp(progress=bin_progress, min_build=build)
             binary = binary_manager.llamacpp_binary_path()
 
             # 2. GGUF del modelo (auto-descarga desde HF). Idempotente vía caché.
@@ -769,6 +774,9 @@ class ServeManager:
             "max_tokens": int(max_tokens),
             "temperature": float(temperature),
             "stream": False,
+            # MEDIDO: Qwen3.5-0.8B gastaba 1024 tokens en razonar y la respuesta llegaba vacía.
+            # Las apps conectadas al endpoint del motor siguen pudiendo pedir razonamiento.
+            **NO_THINKING.get(self.engine or "", {}),
         }
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(180.0, connect=10.0)) as client:
@@ -791,7 +799,14 @@ class ServeManager:
             )
         choices = data.get("choices") or [{}]
         choice = choices[0] if isinstance(choices[0], dict) else {}
-        content = (choice.get("message") or {}).get("content", "") or ""
+        mensaje = choice.get("message") or {}
+        content = mensaje.get("content") or ""
+        if not content and (mensaje.get("reasoning_content") or mensaje.get("reasoning")):
+            # Los hay que razonan siempre (gpt-oss): sin esto, una respuesta vacía sin motivo.
+            raise ServeError(
+                "The model spent all its tokens thinking, with no answer. Raise max_tokens.",
+                status_code=502,
+            )
         usage = data.get("usage")
         # tok/s de decode: timings internos de llama-server si los expone.
         tps: float | None = None

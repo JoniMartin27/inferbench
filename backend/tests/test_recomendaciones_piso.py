@@ -24,6 +24,7 @@ El piso decide qué se PRESENTA como recomendado, no qué se puede ejecutar:
 import pytest
 
 from api.optimize import QUALITY_FLOOR, recommendations
+from core.models_catalog import recent_since
 from core import compat
 from core.hardware import CPUInfo, GPUInfo, HardwareInfo
 from core.optimizer import ENGINE_QUANTS, quants_above_floor
@@ -101,6 +102,18 @@ async def test_el_piso_cambia_de_verdad_el_resultado(hw_8gb):
     sin = await recommendations(top=15, quality_floor=False)
 
     assert [f.model.id for f in con] != [f.model.id for f in sin]
+
+
+async def test_primero_los_del_ultimo_ano(hw_8gb):
+    """Solo por tamaño, encabezaban la lista GLM-4 y Yi-1.5, de 2024."""
+    desde = recent_since()
+    assert desde >= "2025-12"
+    fluidos = [f.model for f in await recommendations(top=500) if f.config.status == "ok"]
+    recientes = [m.released >= desde for m in fluidos]
+    assert True in recientes and False in recientes
+    assert recientes == sorted(recientes, reverse=True)
+    tamanos = [m.params_b for m, r in zip(fluidos, recientes) if r]
+    assert tamanos == sorted(tamanos, reverse=True)
 
 
 async def test_bits_por_peso_publicados_y_coherentes(hw_8gb):

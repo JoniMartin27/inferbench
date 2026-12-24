@@ -201,6 +201,13 @@ export function engineState(engine) {
 const ENGINE_WORKS = ["ready", "installs", "cloud", "unknown"];
 export const engineUsable = (engine) => ENGINE_WORKS.includes(engineState(engine).state);
 
+// ¿Pide el modelo un llama.cpp más nuevo que el instalado? Al empezar se actualiza solo.
+export const updatesEngine = (engine, model) =>
+  engine?.meta.id === "llamacpp" &&
+  engineState(engine).state === "ready" &&
+  !!engine.build &&
+  engine.build < (model?.min_llamacpp ?? 0);
+
 // ¿Falta el modelo en ese motor? Una etiqueta de Ollama escrita a mano no se puede comprobar.
 export function lacksSource(form, model, engineId = form.engine) {
   if (!model || isCloud(engineId)) return false;

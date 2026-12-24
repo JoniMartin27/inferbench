@@ -8,12 +8,13 @@ import { useI18n } from "../../i18n/index.jsx";
 import { isImageModel, quantLevel } from "../../lib/domain.js";
 import { httpStatus, humanizeError } from "../../lib/errors.js";
 import { formatGb, formatNumber, formatParams } from "../../lib/format.js";
+import { updatesEngine } from "../../lib/measureForm.js";
 import { EMPTY_LOAD, buildLoadBody, contextError, usableQuants } from "../../lib/serveForm.js";
 import { useBestConfigs } from "../../state/catalog.js";
 import { useBenchmark } from "../../state/benchmark.jsx";
 import { useDraft } from "../../state/prefs.jsx";
 import { useQuality } from "../../state/quality.jsx";
-import { useLocalModels, useModel, useQuants, useRecommendations } from "../../state/queries.js";
+import { useEngines, useLocalModels, useModel, useQuants, useRecommendations } from "../../state/queries.js";
 import { useServe } from "../../state/serve.js";
 import {
   Button,
@@ -94,6 +95,7 @@ export function LoadPanel({ title, note, preset, replacing, onCancel, onDone }) 
   const none = !!textId && quants.data && usable.length === 0;
   const wrong = contextError(form.context, model);
   const download = useDownloadNote(model, quant || auto, quants.data);
+  const updates = updatesEngine(useEngines().data?.find((e) => e.meta.id === "llamacpp"), model);
 
   const set = (key) => (value) => setForm({ ...form, model: model?.id ?? null, [key]: value });
   const submit = async () => {
@@ -191,6 +193,7 @@ export function LoadPanel({ title, note, preset, replacing, onCancel, onDone }) 
             </Callout>
           )}
           {download && !none && <p className="text-muted">{download}</p>}
+          {updates && !none && <p className="text-muted">{t("measure.plan.updateEngine")}</p>}
           <div className="flex flex-wrap items-start gap-3">
             <Button
               variant="primary"

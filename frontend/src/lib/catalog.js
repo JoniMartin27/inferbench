@@ -10,7 +10,7 @@ import {
   verdictRank,
 } from "./domain.js";
 
-export const SORTS = ["recommended", "largest", "smallest", "name"];
+export const SORTS = ["recommended", "newest", "largest", "smallest", "name"];
 export const KV_CHOICES = ["f16", "q8_0", "q4_0"];
 export const CONTEXT_CHOICES = [2048, 4096, 8192, 16384, 32768, 65536, 131072];
 
@@ -146,6 +146,7 @@ const works = (row) => row.image || isUsableStatus(row.status);
 const bySize = (a, b) => b.model.params_b - a.model.params_b;
 const COMPARE = {
   recommended: (a, b) => verdictRank(a.status) - verdictRank(b.status) || bySize(a, b),
+  newest: (a, b) => (b.model.released ?? "").localeCompare(a.model.released ?? "") || bySize(a, b),
   largest: bySize,
   smallest: (a, b) => -bySize(a, b),
   name: (a, b) => a.model.name.localeCompare(b.model.name),
@@ -178,8 +179,8 @@ export function groupByVerdict(rows) {
   return groups;
 }
 
-// Los que se proponen para empezar: los mayores que van fluidos, algún MoE y, si con eso no
-// basta, los que van lentos.
+// Los que se proponen para empezar: los que van fluidos, algún MoE y, si con eso no basta, los
+// que van lentos. El orden es el del backend: primero los del último año y, de esos, los mayores.
 // `rows` (de useCatalog) manda: un modelo que solo va fluido apretando la conversación saldría
 // aquí «va fluido» y «va lento» en la lista de abajo, con la misma versión.
 export function pickRecommended(recommendations, rows) {
@@ -204,10 +205,14 @@ const FAMILY_NAMES = {
   exaone: "EXAONE",
   flux: "FLUX",
   glm: "GLM",
+  "gpt-oss": "GPT-OSS",
   internlm: "InternLM",
+  lfm: "LFM",
+  mimo: "MiMo",
   minicpm: "MiniCPM",
   olmo: "OLMo",
   opencoder: "OpenCoder",
+  rnj: "RNJ",
   smollm: "SmolLM",
   solar: "SOLAR",
   stablelm: "StableLM",

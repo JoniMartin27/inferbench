@@ -42,6 +42,7 @@ import {
 } from "./compressionLoss.js";
 import { fairStats, winner } from "./compareRuns.js";
 import { quantBits } from "./domain.js";
+import { formatSpeeds } from "./format.js";
 import { INITIAL_PROGRESS, reduceProgress } from "./liveRun.js";
 import { summarizeRun } from "./runSummary.js";
 
@@ -330,6 +331,38 @@ test("con tres versiones, una muy irregular no cambia lo que dice la comparació
   const out = sweep({ Q8_0: [90, 1, 90], Q4_K_M: [100, 1, 90], Q2_K: [105, 30, 20] });
   assert.deepEqual(out.speed.tied, ["Q4_K_M", "Q8_0"]);
   assert.deepEqual(said(out), ["Q4_K_M", "Q8_0", "tie"]);
+});
+
+test("la comparación se abre con las pruebas del veredicto, sin las que quedaron a medias", () => {
+  const speeds = { Q8_0: [[100, 12], [101, 1], [101, 1]], Q4_K_M: [[110, 12], [111, 1], [111, 1]], Q2_K: [[120, 12]] };
+  const queue = Object.keys(speeds);
+  const results = queue.flatMap((quant) =>
+    speeds[quant].map(([tps, tps_std], i) => ({ ...result(quant, ["chat", "code", "summary"][i], tps, 90), tps_std, n_samples: 3 })),
+  );
+  const base = { queue, results, runs: queue.map((run_id) => ({ run_id })), current: null, substitutions: {}, total: 3, finished: true };
+  const speedOf = (ids) =>
+    winner("speed", fairStats(ids.map((id) => summarizeRun({ run: { id, engine: "llamacpp", status: "done", opts_json: "{}" }, results: results.filter((x) => x.run_id === id) }))).stats);
+  for (const ending of [{ cancelled: true, failures: [] }, { failures: [{ run_id: "Q2_K", error: "x" }] }]) {
+    const out = bestVersion(versionRows({ ...base, ...ending }));
+    assert.deepEqual([out.best.quant, out.reason, out.prompts, out.run_ids], ["Q4_K_M", "winsBoth", 3, ["Q8_0", "Q4_K_M"]]);
+    assert.deepEqual([speedOf(out.run_ids).id, speedOf(out.run_ids).tied], ["Q4_K_M", []]);
+  }
+  // Con la que quedó a medias solo hay una pregunta común, y ahí no se distinguen.
+  assert.deepEqual(speedOf(queue).tied, ["Q4_K_M", "Q8_0"]);
+});
+
+test("tres puntos de acierto no distinguen dos versiones; más, sí", () => {
+  // 64,4 − 61,4 no da 3 exacto en coma flotante.
+  for (const [a, b] of [[64.4, 61.4], [65.4, 62.4], [3.1, 0.1], [90, 87]])
+    assert.ok(["tie", "betterScore"].includes(sweep({ Q8_0: [100, 5, a], Q4_K_M: [100, 5, b] }).best.reason), `${a} ${b}`);
+  assert.deepEqual(said(sweep({ Q8_0: [100, 5, 90], Q4_K_M: [100, 5, 87] })), ["Q4_K_M", "Q8_0", "tie"]);
+  assert.deepEqual(said(sweep({ Q8_0: [100, 5, 90], Q4_K_M: [100, 5, 86] })), ["Q8_0", "Q4_K_M", "betterScore"]);
+});
+
+test("dos velocidades distintas no se enseñan iguales", () => {
+  assert.deepEqual(formatSpeeds(205, 180, "es"), ["205 tok/s", "180 tok/s"]);
+  assert.deepEqual(formatSpeeds(120.4, 120.1, "es"), ["120,4 tok/s", "120,1 tok/s"]);
+  assert.deepEqual(formatSpeeds(8.12, 8.14, "en"), ["8.12 tok/s", "8.14 tok/s"]);
 });
 
 test("Medir nunca contradice a la comparación completa", () => {

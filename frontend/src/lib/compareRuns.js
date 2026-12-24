@@ -55,8 +55,9 @@ export function fairStats(summaries, excluded = []) {
 // Una prueba antigua no guardó el margen: no se inventa uno.
 const allowedGap = ({ margin, threshold }, a, b) => threshold ?? (a[margin] ?? 0) + (b[margin] ?? 0);
 
-// ¿`a` es mejor que `b` por más de lo que se mueve la propia medida? Es el único criterio de
-// «diferencia clara» de la app: Medir y Comparar enseñan las mismas pruebas seguidas.
+// ¿`a` es mejor que `b` por más de lo que se mueve la propia medida? En velocidad, Medir y
+// Comparar usan este mismo criterio: enseñan las mismas pruebas seguidas. En acierto, Medir tiene
+// su propio umbral (SAME_SCORE en lib/measureSummary.js).
 export function clearlyBetter(metric, a, b) {
   const gap = METRICS[metric].better === "high" ? a[metric] - b[metric] : b[metric] - a[metric];
   return gap > allowedGap(METRICS[metric], a, b);

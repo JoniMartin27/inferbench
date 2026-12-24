@@ -85,8 +85,9 @@ const SAME_SCORE = 3; // puntos: menos que eso no distingue dos versiones
 /*
   Qué versión compensa: la más ligera de las que aciertan prácticamente lo mismo que la mejor,
   salvo que otra de ellas vaya claramente más deprisa. Las medias y qué es «claramente» salen de
-  lib/compareRuns.js: la comparación completa enseña después las mismas cifras.
-  → null si no hay dos versiones comparables, o { best, other, reason, prompts }:
+  lib/compareRuns.js, como en la comparación completa. Las versiones a medias o sustituidas no
+  cuentan: `run_ids` son las que sí, y con esas hay que abrir la comparación para que diga lo mismo.
+  → null si no hay dos versiones comparables, o { best, other, reason, prompts, run_ids }:
     winsBoth     acierta tanto o más que `other` y va más deprisa
     fasterSame   acierta casi lo mismo que `other` y va más deprisa
     worthSlower  `other` va más deprisa, pero acierta bastante menos
@@ -110,18 +111,24 @@ export function bestVersion(rows) {
   const finest = (list) => list.reduce((a, b) => (b.score > a.score ? b : a));
 
   const top = finest(scored).score;
-  const near = scored.filter((r) => r.score >= top - SAME_SCORE);
+  const near = scored.filter((r) => top - r.score <= SAME_SCORE);
   const [best, ...ties] = near
     .filter((r) => !near.some((o) => faster(o, r)))
     .sort((a, b) => (quantBits(a.quant) ?? 0) - (quantBits(b.quant) ?? 0));
-  const verdict = (reason, other) => ({ best, other, reason, prompts: shared.length });
+  const verdict = (reason, other) => ({
+    best,
+    other,
+    reason,
+    prompts: shared.length,
+    run_ids: valid.map((r) => r.run_id),
+  });
 
   if (!leaders.includes(best.run_id)) return verdict("worthSlower", scored.find((r) => r.run_id === lead.id));
   const other = finest(scored.filter((r) => r !== best));
   if (faster(best, other)) return verdict(best.score >= other.score ? "winsBoth" : "fasterSame", other);
-  if (best.score > other.score + SAME_SCORE) return verdict("betterScore", other);
+  if (!near.includes(other)) return verdict("betterScore", other);
   // Entre las empatadas, que ocupan lo mismo o más: otra podría ser más ligera y más lenta.
-  return verdict("tie", finest(ties));
+  return verdict("tie", ties.length ? finest(ties) : other);
 }
 
 // --- Fallos ---------------------------------------------------------------------------------

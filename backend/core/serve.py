@@ -554,7 +554,7 @@ class ServeManager:
                 if "diffusion_model" not in aux:
                     raise RuntimeError(f"Could not get the diffusion model of {model_id}")
                 opts["diffusion_model"] = str(aux["diffusion_model"])
-                for kind in ("vae", "clip_l", "clip_g", "t5xxl"):
+                for kind in ("vae", "clip_l", "clip_g", "t5xxl", "llm"):
                     if kind in aux:
                         opts[kind] = str(aux[kind])
             else:

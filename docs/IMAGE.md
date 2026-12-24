@@ -24,7 +24,7 @@ generación.
 | Binario | release de `ggml-org/llama.cpp` | release de `leejet/stable-diffusion.cpp` |
 | Server residente | `llama-server` (`:8080`) | `sd-server` (`:7861`) |
 | Pesos | GGUF de Hugging Face | GGUF / safetensors de Hugging Face |
-| Auxiliares | `mmproj` (visión) | `t5xxl` + `clip_l` + `vae` (FLUX) |
+| Auxiliares | `mmproj` (visión) | `t5xxl` + `clip_l` + `vae` (FLUX.1); `llm` + `vae` (Z-Image, FLUX.2, ERNIE-Image) |
 | API del server | OpenAI `/v1/chat/completions` | AUTOMATIC1111 `/sdapi/v1/txt2img` (JSON, `images: [base64]`) |
 | Slot | único (un modelo a la vez) | único (comparte slot — un binario = un slot de GPU) |
 
@@ -102,13 +102,19 @@ servido y **devuelve la imagen** (como `ImageContent` del SDK MCP, para que Clau
 ## Modelos de imagen soportados
 
 El catálogo (`backend/data/models.json`) marca cada modelo con un campo `modality`
-(`"text"` por defecto, `"image"` para los de difusión). De fábrica incluye dos modelos de
-imagen:
+(`"text"` por defecto, `"image"` para los de difusión). De fábrica incluye cinco modelos
+de imagen:
 
 | Modelo (id) | Tipo | Archivos | VRAM aprox. (8 GB) | Notas |
 |--------|------|----------|--------------------|-------|
 | **SD-Turbo** (`sd-turbo`) | single-file | 1 (safetensors) | ~2–4 GB | Default garantizado. Rápido, entra holgado. 512×512 nativo, 1–4 steps. |
 | **FLUX.1-schnell Q4** (`flux.1-schnell-q4`) | multi-archivo | 4 (diffusion + t5xxl + clip_l + vae) | ~7–8 GB al límite | Showcase. Calidad alta con pocos steps; en 8 GB va justo. |
+| **Z-Image Turbo** (`z-image-turbo`) | multi-archivo | 3 (diffusion + VAE + Qwen3 4B) · 6,7 GB | los pesos esperan en la RAM | 8 pasos, 1024×1024. |
+| **FLUX.2 klein 4B** (`flux.2-klein-4b`) | multi-archivo | 3 (diffusion + VAE + Qwen3 4B) · 5,3 GB | los pesos esperan en la RAM | El más ligero de los nuevos: 4 pasos. |
+| **ERNIE-Image Turbo** (`ernie-image-turbo`) | multi-archivo | 3 (diffusion + VAE + Ministral 3 3B) · 7,5 GB | los pesos esperan en la RAM | 8 pasos. |
+
+En los tres últimos, el texto lo entiende un LLM pequeño (`llm` en el catálogo, `--llm` en
+sd.cpp). Cada fichero puede venir de un repo distinto: `organización/repo:ruta/fichero`.
 
 Otros modelos single-file de difusión (p.ej. **SD 1.5** o **SDXL**) encajan en el mismo patrón
 single-file y se pueden añadir al catálogo declarando su repo/`file` y `modality: "image"`.

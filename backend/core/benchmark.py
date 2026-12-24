@@ -1191,12 +1191,9 @@ class BenchmarkRunner:
             kv_in_ram = bool(req_opts.get("nkvo"))
             # El contexto manual del usuario manda, y las capas se calculan para él.
             ctx_pedido = req_opts.get("contextLen")
-            # `kv_bytes` cuenta la ventana deslizante recortada, y --swa-full la guarda entera:
-            # sin él se usa la fórmula de todas las capas, que nunca se queda corta.
-            swa_full = bool(req_opts.get("swaFull"))
             plan = await asyncio.to_thread(
                 plan_launch,
-                model.model_copy(update={"kv_bytes": None}) if swa_full else model,
+                compat.with_full_window(model) if req_opts.get("swaFull") else model,
                 self.hw,
                 quant=self.req.quant,
                 kv_k=kv_k,

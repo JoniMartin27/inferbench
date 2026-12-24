@@ -198,6 +198,11 @@ def llamacpp_build() -> int | None:
         return None
 
 
+def llamacpp_own_cuda() -> bool:
+    """¿La compiló el usuario con CUDA donde solo sabemos bajar la de CPU (Linux)? No se cambia."""
+    return not _wants_cuda(_llamacpp_variant_terms()) and any(_llamacpp_dir().glob("*ggml-cuda*"))
+
+
 def llamacpp_ready(min_build: int | None = None) -> bool:
     """¿Está completo y es al menos de esa build? Puede lanzar un proceso (llamacpp_build).
 
@@ -208,8 +213,7 @@ def llamacpp_ready(min_build: int | None = None) -> bool:
     build = llamacpp_build() if min_build else None
     if build is None or build >= (min_build or 0):
         return True
-    if not _wants_cuda(_llamacpp_variant_terms()) and any(_llamacpp_dir().glob("*ggml-cuda*")):
-        # Compilada con CUDA por el usuario donde solo sabemos bajar la de CPU (Linux).
+    if llamacpp_own_cuda():
         logger.warning(f"llama.cpp b{build} es anterior a la b{min_build} que pide el modelo")
         return True
     return False

@@ -22,9 +22,10 @@ from sqlalchemy import text
 import api.benchmark as bench_api
 import core.benchmark as bm
 import db
-from core import native_runtime, serve
+from core import compat, native_runtime, serve
 from core.bench import code_exec
 from core.benchmark import BenchmarkRequest, BenchmarkRunner, _quality_code
+from core.models_catalog import load_models
 from main import app
 
 client = TestClient(app)
@@ -378,6 +379,13 @@ def test_swa_full_no_planifica_con_la_ventana_recortada(motor_falso, tmp_path, m
             r._start_engine_with_path(modelo, tmp_path / "g.gguf", Path("llama-server"), None)
         )
     assert vistos == [modelo.kv_bytes, None]
+
+
+def test_swa_full_nunca_planifica_con_menos_memoria():
+    for m in load_models():
+        assert compat.kv_per_token_mb_f16(compat.with_full_window(m)) >= (
+            compat.kv_per_token_mb_f16(m)
+        ), m.id
 
 
 def test_serve_no_pisa_un_benchmark_en_marcha():

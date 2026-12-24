@@ -41,6 +41,7 @@ class EngineSummary(BaseModel):
     runtimes: list[RuntimeAvailability] = []
     installing: dict | None = None  # último progreso de la instalación en marcha
     # llama.cpp: build instalada, para avisar antes si el modelo pide otra (min_llamacpp).
+    # None si no se sabe o si no se va a actualizar.
     build: int | None = None
 
 
@@ -166,7 +167,9 @@ def _summarize(engine) -> EngineSummary:
         installing=(inst.last or {}) if (inst := _INSTALLS.get(engine.meta.id)) else None,
         build=(
             binary_manager.llamacpp_build()
-            if engine.meta.id == "llamacpp" and binary_manager.llamacpp_installed()
+            if engine.meta.id == "llamacpp"
+            and binary_manager.llamacpp_installed()
+            and not binary_manager.llamacpp_own_cuda()
             else None
         ),
     )

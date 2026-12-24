@@ -277,6 +277,16 @@ def kv_per_token_mb_f16(model: Model) -> float:
     return 0.5 * ((model.params_b / 7.0) ** 0.7)
 
 
+def with_full_window(model: Model) -> Model:
+    """El modelo tal como se planifica con --swa-full.
+
+    `kv_bytes` cuenta la ventana deslizante recortada, y esa opción la guarda entera: vale la
+    fórmula de todas las capas. Salvo si da menos, como en los que repasan capas varias veces.
+    """
+    entero = model.model_copy(update={"kv_bytes": None})
+    return max(model, entero, key=kv_per_token_mb_f16)
+
+
 def get_kv_per_token_mb(model: Model, kv_type: str) -> float:
     return kv_per_token_mb_f16(model) * KV_FACTOR.get(kv_type, 1.0)
 

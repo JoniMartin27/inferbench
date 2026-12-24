@@ -142,10 +142,7 @@ class ServeManager:
         # Las que paginan desde disco, al final: un modelo residente así es inservible.
         candidatas.sort(key=lambda c: c.status == "disk")
         for c in candidatas:
-            fichero = model.hf_gguf.file_template.format(quant=c.quant)
-            if model_manager.gguf_installed(model, c.quant) or await model_manager.hf_file_exists(
-                model.hf_gguf.repo, fichero
-            ):
+            if await model_manager.quant_published(model, c.quant):
                 return c
         raise ServeError(
             (
@@ -340,6 +337,7 @@ class ServeManager:
                     await self._clear_gpu()
                 await binary_manager.install_llamacpp(progress=bin_progress, min_build=build)
             binary = binary_manager.llamacpp_binary_path()
+            await asyncio.to_thread(binary_manager.check_arch, model.arch, model.name)
 
             # 2. GGUF del modelo (auto-descarga desde HF). Idempotente vía caché.
             self.message = f"Downloading GGUF {quant}…"

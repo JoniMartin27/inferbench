@@ -5,11 +5,11 @@ from __future__ import annotations
 import asyncio
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from core import compat, local_models
+from core import compat, hf_hub, hf_store, local_models
 from core.hardware import detect_hardware
-from core.models_catalog import Model, get_model, load_models
+from core.models_catalog import Model, all_models, get_model
 from engines import registry
 
 router = APIRouter(prefix="/api/models", tags=["models"])
@@ -17,6 +17,7 @@ router = APIRouter(prefix="/api/models", tags=["models"])
 
 class CompatRow(BaseModel):
     model: Model
+    quant: str  # con la que se ha calculado
     status: compat.CompatStatus
     model_size_gb: float
     kv_per_token_kb: float
@@ -26,7 +27,7 @@ class CompatRow(BaseModel):
 
 @router.get("", response_model=list[Model])
 async def list_models() -> list[Model]:
-    return load_models()
+    return all_models()
 
 
 @router.get("/local", response_model=list[local_models.LocalModel])
@@ -72,6 +73,46 @@ async def update_search_dirs(body: ExtraDirs) -> SavedDirs:
     return SavedDirs(saved=[str(d) for d in saved])
 
 
+def _http(e: hf_hub.HubError) -> HTTPException:
+    return HTTPException(e.status_code, e.message)
+
+
+@router.get("/hub/search", response_model=hf_hub.HubPage)
+async def hub_search(
+    q: str = Query("", max_length=200),
+    sort: hf_hub.Sort = "trending",
+    cursor: str | None = Query(None, max_length=2000),
+    min_b: float | None = Query(None, ge=0, le=100_000),
+    max_b: float | None = Query(None, gt=0, le=100_000),
+) -> hf_hub.HubPage:
+    """Modelos GGUF de todo Hugging Face, con un veredicto orientativo para este equipo."""
+    try:
+        return await hf_hub.search(q, sort, cursor, min_b, max_b)
+    except hf_hub.HubError as e:
+        raise _http(e) from e
+
+
+class HubRef(BaseModel):
+    repo: str = Field(max_length=300)  # «organización/modelo», o su dirección en huggingface.co
+
+
+@router.post("/hub", response_model=Model)
+async def hub_add(body: HubRef) -> Model:
+    """Lee un repositorio y lo guarda: desde aquí se usa como cualquier modelo del catálogo."""
+    try:
+        return await hf_hub.resolve(body.repo)
+    except hf_hub.HubError as e:
+        raise _http(e) from e
+
+
+@router.delete("/hub/{model_id}")
+async def hub_remove(model_id: str) -> dict[str, bool]:
+    """Lo quita de la lista. No borra ficheros ni pruebas."""
+    if not await asyncio.to_thread(hf_store.remove, model_id):
+        raise HTTPException(404, f"Unknown model: {model_id}")
+    return {"removed": True}
+
+
 @router.get("/{model_id}", response_model=Model)
 async def get_one(model_id: str) -> Model:
     m = get_model(model_id)
@@ -100,7 +141,14 @@ async def compat_all(
     )
 
     rows: list[CompatRow] = []
-    for m in load_models():
+    pedida = quant
+    for m in all_models():
+        if engine == "llamacpp" and m.hf_gguf and m.hf_gguf.files:
+            # Se sabe qué versiones hay publicadas: la cuenta se hace con la más parecida.
+            propia = compat.closest_quant(list(m.hf_gguf.files), pedida)
+        else:
+            propia = pedida
+        opts.quant = propia
         size = compat.get_model_size_gb(m, opts.quant)
         kv_mb = compat.get_kv_per_token_mb(m, opts.kv_cache)
         total = size + opts.context_len * (kv_mb / 1024.0) + 0.6
@@ -109,6 +157,7 @@ async def compat_all(
         rows.append(
             CompatRow(
                 model=m,
+                quant=propia,
                 status=status,
                 model_size_gb=round(size, 2),
                 kv_per_token_kb=round(kv_mb * 1024, 2),

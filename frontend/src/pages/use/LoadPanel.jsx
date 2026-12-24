@@ -212,6 +212,7 @@ export function LoadPanel({ title, note, preset, replacing, onCancel, onDone }) 
         open={picking}
         onOpenChange={setPicking}
         kind="all"
+        allowHub
         onPick={({ model: id }) => {
           setForm({ ...EMPTY_LOAD, model: id });
           setRejected(null);

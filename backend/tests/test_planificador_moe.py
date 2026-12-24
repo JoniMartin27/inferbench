@@ -352,8 +352,7 @@ def test_los_endpoints_de_optimize_calculan_en_un_hilo(monkeypatch):
     monkeypatch.setattr(api_optimize, "_runtime_ready", listo)
     monkeypatch.setattr(api_optimize, "get_optimal_config", config)
     monkeypatch.setattr(api_optimize, "detect_hardware", lambda: _hw(8.0))
-    monkeypatch.setattr(api_optimize, "gguf_installed", lambda *_a: True)
-    for red in ("hf_file_exists", "hf_repo_exists", "ollama_model_exists"):
+    for red in ("quant_published", "hf_repo_exists", "ollama_model_exists"):
         monkeypatch.setattr(api_optimize, red, existe)
 
     async def todo() -> int:

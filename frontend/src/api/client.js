@@ -40,6 +40,11 @@ export const api = {
   engineLogs: (engineId, tail = 300) => get(`/api/engines/${id(engineId)}/logs?tail=${tail}`),
 
   models: () => get("/api/models"),
+  // Todo Hugging Face. `hubAdd` lee un repositorio y lo guarda en la lista de modelos.
+  hubSearch: ({ q, sort, min, max, cursor }, signal) =>
+    request(`/api/models/hub/search?${query({ q, sort, min_b: min, max_b: max, cursor })}`, { signal }),
+  hubAdd: (repo) => send("POST", "/api/models/hub", { repo }),
+  hubRemove: (modelId) => send("DELETE", `/api/models/hub/${id(modelId)}`),
   // `refresh` relee todas las cabeceras GGUF (varios segundos). Solo desde «Volver a buscar».
   localModels: (refresh = false) => get(`/api/models/local${refresh ? "?refresh=true" : ""}`),
   modelDirs: () => get("/api/models/local/dirs"),
@@ -56,7 +61,8 @@ export const api = {
       })}`,
     ),
 
-  optimize: (engine, modelId) => send("POST", "/api/optimize", { engine, model_id: modelId }),
+  optimize: (engine, modelId, qualityFloor = false) =>
+    send("POST", "/api/optimize", { engine, model_id: modelId, quality_floor: qualityFloor }),
   recommendations: ({ top = 60, qualityFloor = true } = {}) =>
     get(`/api/optimize/recommendations?${query({ top, quality_floor: qualityFloor })}`),
   quants: ({ engine, modelId, kvCache = "f16", contextLen = 4096 }) =>

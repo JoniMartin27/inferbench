@@ -10,7 +10,7 @@ La navegación va por lo que se quiere hacer, no por la tecnología que hay deba
 | Ruta | Para qué |
 |---|---|
 | `/` | Qué puede hacer mi equipo y por dónde empiezo |
-| `/models` · `/models/local` · `/models/strongest` · `/models/m/:id` | Elegir un modelo |
+| `/models` · `/models/hub` · `/models/local` · `/models/strongest` · `/models/m/:id` | Elegir un modelo |
 | `/measure` · `/measure/live` · `/measure/compression` | Medir velocidad y acierto; pérdida por compresión |
 | `/results` · `/results/:id` · `/results/compare?ids=a,b` | Consultar y comparar pruebas |
 | `/use` · `/use/connect` | Conversar, crear imágenes, conectar otras apps |

@@ -82,7 +82,7 @@ export function VerdictSection({ model, row, query, plan }) {
                 {improves && <p>{t("models.verdict.improves", { label: t(`domain.verdict.label.${plan.status}`).toLowerCase() })}</p>}
                 <p className="text-sm text-muted">
                   {t("models.verdict.basis", {
-                    quant: DEFAULT_COMPAT.quant,
+                    quant: row.quant ?? DEFAULT_COMPAT.quant,
                     tokens: formatNumber(DEFAULT_COMPAT.contextLen, lang),
                   })}
                 </p>

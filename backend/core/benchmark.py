@@ -974,6 +974,7 @@ class BenchmarkRunner:
             )
             await self.emit({"type": "log", "level": "success", "text": "Binary ready"})
         binary = binary_manager.llamacpp_binary_path()
+        await asyncio.to_thread(binary_manager.check_arch, model.arch, model.name)
 
         # 2. Modelo GGUF — opción A: ruta local explícita
         if self.req.local_path:
@@ -1002,7 +1003,7 @@ class BenchmarkRunner:
                 f"Model {model.id} has no HF GGUF source. Select another or pass local_path/base_url."
             )
         if not model_manager.gguf_installed(model, self.req.quant):
-            size_hint_gb = model.size_base_gb * 0.55 / 2.0  # estimación Q4_K_M
+            size_hint_gb = compat.get_model_size_gb(model, self.req.quant)
             await self.emit(
                 {
                     "type": "log",

@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import concurrent.futures as cf
 import json
-import math
 import os
 import re
 import struct
@@ -101,7 +100,7 @@ def leer_cabecera(repo: str, ruta: str) -> tuple[dict[str, Any], dict[str, int]]
         fin = mb * 1024 * 1024 - 1
         trozo = pedir(f"{HF}/{repo}/resolve/main/{ruta}", cabeceras={"Range": f"bytes=0-{fin}"})
         try:
-            tensores = leer_tensores(trozo)
+            tensores = gguf_reader.tensor_sizes(trozo)
         except (struct.error, IndexError, ValueError):
             continue  # la cabecera no cabe en este rango
         with tempfile.TemporaryDirectory() as tmp:
@@ -109,41 +108,6 @@ def leer_cabecera(repo: str, ruta: str) -> tuple[dict[str, Any], dict[str, int]]
             f.write_bytes(trozo)
             return gguf_reader.read_gguf_metadata(f, max_header_bytes=len(trozo)), tensores
     raise Descartado(f"cabecera de más de {RANGOS_MB[-1]} MB en {repo}")
-
-
-def leer_tensores(datos: bytes) -> dict[str, int]:
-    """La lista de tensores, que va justo detrás de los metadatos: nombre → nº de elementos."""
-    n_tensores, n_kv = struct.unpack_from("<QQ", datos, 8)
-    pos = 24
-    for _ in range(n_kv):
-        _, pos = gguf_reader._read_string(datos, pos)
-        (tipo,) = struct.unpack_from("<I", datos, pos)
-        _, pos = gguf_reader._read_value(datos, pos + 4, tipo)
-    out: dict[str, int] = {}
-    for _ in range(n_tensores):
-        nombre, pos = gguf_reader._read_string(datos, pos)
-        (n_dims,) = struct.unpack_from("<I", datos, pos)
-        out[nombre] = math.prod(struct.unpack_from(f"<{n_dims}Q", datos, pos + 4))
-        pos += 4 + 8 * n_dims + 4 + 8  # dims, tipo y posición
-    return out
-
-
-def parametros_activos(meta: dict[str, Any], tensores: dict[str, int]) -> int:
-    """Parámetros que intervienen por token: ni los expertos que no se eligen ni las tablas de
-    consulta (`per_layer_token_embd`, de las que se lee una fila). Contados tensor a tensor: por
-    fórmula fallaba en Nemotron (expertos de dos matrices) y en Qwen 4 (tabla de 20B)."""
-    arch = meta["general.architecture"]
-    total = sum(tensores.values())
-    expertos = gguf_reader._entero(meta.get(f"{arch}.expert_count")) or 0
-    if expertos <= 1:
-        return total
-    usados = meta.get(f"{arch}.expert_used_count")
-    usados = max(usados) if isinstance(usados, list) else usados
-    de_expertos = sum(n for t, n in tensores.items() if "_exps." in t)
-    tablas = sum(n for t, n in tensores.items() if t.startswith("per_layer_token_embd"))
-    if not usados or not de_expertos:
-        raise Descartado("MoE sin tensores de expertos")
-    return round(total - tablas - de_expertos * (1 - usados / expertos))
 
 
 def build_en_fecha(fecha: str) -> int:
@@ -207,7 +171,10 @@ def verificar(c: dict[str, Any]) -> dict[str, Any]:
         raise Descartado(
             f"los tensores suman {total / 1e9:.2f}B y HF dice {r['params'] / 1e9:.2f}B"
         )
-    activos = parametros_activos(meta, tensores)
+    try:
+        activos = gguf_reader.active_params(meta, tensores)
+    except ValueError as e:
+        raise Descartado(str(e)) from e
     # Las capas MTP no se reparten entre GPU y RAM como las demás.
     n_layer = s["n_layer"] - (meta.get(f"{s['architecture']}.nextn_predict_layers") or 0)
     params_b = round(total / 1e9, 2)

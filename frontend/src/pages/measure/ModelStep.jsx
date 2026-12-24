@@ -129,6 +129,7 @@ export function ModelStep({ measure }) {
             onOpenChange={setOpen}
             engine={form.engine}
             allowLocal={!!ENGINES[form.engine].localFiles}
+            allowHub={!!ENGINES[form.engine].localFiles}
             onPick={(choice) => setForm((f) => pickModel(f, choice))}
           />
         </>

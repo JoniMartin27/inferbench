@@ -6,8 +6,9 @@ import { useI18n } from "../../i18n/index.jsx";
 import { familyName } from "../../lib/catalog.js";
 import { isImageModel, modelUses } from "../../lib/domain.js";
 import { formatParams } from "../../lib/format.js";
-import { useModel } from "../../state/queries.js";
-import { Button, EmptyState, ErrorState, Loading, Meta, Page, Section } from "../../ui/index.js";
+import { repoOfHubId } from "../../lib/hub.js";
+import { useAnyModel } from "../../state/hub.js";
+import { Button, EmptyState, ErrorState, Loading, Meta, Page, Section, TextLink } from "../../ui/index.js";
 import { FactsSection } from "./FactsSection.jsx";
 import { TextModel } from "./TextModel.jsx";
 
@@ -39,14 +40,17 @@ export default function ModelPage() {
   const { t, lang } = useI18n();
   const { id } = useParams();
   const { state } = useLocation();
-  const { data: model, isPending, error, refetch } = useModel(id);
+  const { data: model, isPending, error, refetch, reading } = useAnyModel(id);
   const back = { to: state?.from ?? "/models", label: t(state?.from ? "models.page.backToList" : "models.title") };
 
   if (!model) {
     return (
-      <Page title={isPending || error ? id : t("models.page.unknown")} back={back}>
-        {isPending && <Loading />}
-        {error && <ErrorState error={error} onRetry={refetch} />}
+      <Page title={reading ? repoOfHubId(id) : isPending || error ? id : t("models.page.unknown")} back={back}>
+        {isPending && <Loading label={reading ? t("hub.opening", { name: repoOfHubId(id) }) : undefined} />}
+        {error && (
+          <ErrorState error={error} title={reading ? t("hub.openError") : undefined} onRetry={refetch} />
+        )}
+        {error && reading && <TextLink href={`https://huggingface.co/${repoOfHubId(id)}`}>{t("hub.seeRepo")}</TextLink>}
         {!isPending && !error && (
           <EmptyState
             icon={SearchX}

@@ -85,6 +85,7 @@ Coge el instalador para tu sistema desde la [**página de Releases**](https://gi
 - **Modo Docker** disponible para cualquier motor que lo requiera
 - **Detección automática de hardware**: CPU, RAM, GPU (NVIDIA via NVML, AMD via rocm-smi, Apple Silicon via system_profiler). Cacheada para que el listado de compatibilidad sea instantáneo (~4 ms para todo el catálogo)
 - **Catálogo de 214 modelos** con auto-descarga GGUF desde HF, todos verificados contra HuggingFace (incluye visión, código, reasoning, MoE y difusión de imagen). Ver [Catálogo](#catálogo-de-modelos-con-auto-descarga)
+- **Todo Hugging Face**: busca, mide y usa cualquier modelo publicado en GGUF, de 100 millones a más de un billón de parámetros, aunque no esté en el catálogo. La ficha lee sus datos reales (versiones, tamaños, contexto) y dice si funciona en tu equipo
 - **Escaneo de GGUFs locales**: detecta modelos de LM Studio, Ollama, HF cache, etc., con cuenta de parámetros real leída de la metadata GGUF (independiente del quant)
 - **Visión real (multimodal)**: para modelos de visión (Qwen3-VL, Qwen 3.5, Gemma 4, LFM2.5-VL, MiniCPM-V…) descarga el `mmproj`, arranca llama-server con `--mmproj` y benchmarkea un prompt con **imagen real** vía la API de visión OpenAI-compatible. También en **APIs** (GPT, Claude) y motores **Docker** (vLLM sirve el modelo de visión) — aunque vLLM con un modelo de visión necesita bastante VRAM (un 2B no entra holgado en 8 GB; en local, llama.cpp es la ruta fiable a poca VRAM)
 - **Optimizador**: dado tu hardware + modelo + motor, calcula la mejor cuantización, KV-cache, contexto máximo, MoE offload, flags
@@ -303,6 +304,8 @@ Por defecto, basadas en `core/optimizer.py`:
 Los modelos recientes llevan la versión mínima de llama.cpp que necesitan (`min_llamacpp`): si la instalada es anterior, la app avisa y la actualiza antes de arrancarlos. Las recomendaciones ponen primero los publicados en el último año.
 
 Muchos modelos actuales razonan antes de contestar. En las pruebas con llama.cpp, Ollama, vLLM y SGLang se les pide que no lo hagan, para que los tokens de cada pregunta sean de la respuesta; en las APIs se les deja sitio aparte. Lo mismo al conversar desde la app o por MCP; quien se conecte al endpoint del motor decide por su cuenta.
+
+**¿No está el que buscas?** En Modelos → «Todo Hugging Face» (y en el selector de Medir y Usar) se abre cualquier otro modelo GGUF, por su nombre o pegando su dirección. Queda guardado en tu lista y desde ahí es como los del catálogo: mismas pruebas, misma descarga con reanudación y mismo cálculo de memoria, hecho con los tamaños y la cabecera de sus ficheros. Lo único que se envía a Hugging Face es lo que buscas. Quedan fuera los que piden aceptar condiciones (se bajan desde su página y se abren desde «En mi equipo»), los que no están en GGUF y los que llama.cpp aún no sabe cargar; en cada caso se dice por qué.
 
 > **Sin datos inventados.** Cada entrada se verifica contra HuggingFace antes de añadirse: el repo GGUF existe, el `file_template` se deriva de los archivos reales publicados y se comprueba que el `Q4_K_M` resuelve. La herramienta está en `backend/scripts/` (`verify_models.py` + `merge_models.py` + `enrich_dates.py`); ejecútala para ampliar el catálogo de forma segura. Los modelos enormes partidos en **shards** (`-00001-of-000NN.gguf`, p.ej. DeepSeek-V3, Llama 4 70B+) también se soportan: el catálogo marca `hf_gguf.multipart` y la descarga junta todos los shards (llama.cpp carga las hermanas del mismo directorio).
 
@@ -575,6 +578,9 @@ El default es offline a propósito para que funcione en máquinas sin GPU ni API
 | POST | `/api/engines/{id}/stop` | Detiene motor |
 | GET | `/api/engines/{id}/logs` | Últimas líneas del log del motor (`tail`, 200 por defecto) |
 | GET | `/api/models` | Catálogo |
+| GET | `/api/models/hub/search?q=X` | Busca en Hugging Face (`sort`, `min_b`, `max_b`, `cursor`), con veredicto orientativo |
+| POST | `/api/models/hub` | Lee un repositorio (`{"repo": "organización/modelo"}`) y lo guarda en la lista |
+| DELETE | `/api/models/hub/{model_id}` | Lo quita de la lista, sin borrar ficheros ni pruebas |
 | GET | `/api/models/local` | GGUFs locales en disco (con params reales de metadata) |
 | GET | `/api/models/local/dirs` | Carpetas donde se buscan GGUFs (conocidas y extra) |
 | POST | `/api/models/local/dirs` | Guarda las carpetas extra de búsqueda de GGUFs |

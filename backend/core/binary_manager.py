@@ -166,6 +166,73 @@ def llamacpp_fully_installed() -> bool:
     return _install_complete(_llamacpp_dir(), _exe_name(), _llamacpp_variant_terms())
 
 
+def _archs_blob() -> bytes:
+    """El código de las bibliotecas de llama.cpp instaladas, donde van los nombres de las
+    arquitecturas que saben cargar."""
+    carpeta = _llamacpp_dir()
+    rutas = {
+        p.resolve()
+        for patron in ("llama.dll", "libllama.so*", "libllama*.dylib", _exe_name())
+        for p in carpeta.glob(patron)
+        if p.is_file()
+    }
+    clave = tuple(sorted((str(p), p.stat().st_mtime_ns) for p in rutas))
+    if _ARCHS.get("clave") != clave:
+        _ARCHS.update(clave=clave, blob=b"".join(p.read_bytes() for p in sorted(rutas)))
+    return _ARCHS["blob"]
+
+
+_ARCHS: dict[str, Any] = {}
+
+
+def llamacpp_knows(arch: str) -> bool | None:
+    """¿Sabe el llama.cpp instalado cargar esa arquitectura? None si no se puede saber.
+
+    Se busca su nombre en el binario: no hay orden que las liste, y preguntar cargando el modelo
+    obligaría a descargarlo antes. Ante la duda dice que sí, y el error lo dará el motor.
+    """
+    if not llamacpp_installed():
+        return None
+    try:
+        blob = _archs_blob()
+    except OSError as e:
+        logger.warning(f"No se pudo leer la biblioteca de llama.cpp: {e}")
+        return None
+    if b"llama\0" not in blob:
+        return None
+    return arch.encode("utf-8", "replace") + b"\0" in blob
+
+
+def check_arch(arch: str | None, name: str) -> None:
+    """Con el motor ya listo: error claro si aun así no puede con el modelo."""
+    if arch and llamacpp_knows(arch) is False:
+        raise RuntimeError(
+            f"The installed llama.cpp (b{llamacpp_build()}) does not support «{arch}» models, "
+            f"so it can't load {name}."
+        )
+
+
+_latest: dict[str, tuple[float, int | None]] = {}
+
+
+async def latest_llamacpp_build() -> int | None:
+    """Build más nueva publicada para este equipo, o None si no se puede saber. Dura una hora."""
+    hecho = _latest.get("build")
+    if hecho and time.monotonic() - hecho[0] < 3600:
+        return hecho[1]
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(15.0), follow_redirects=True) as client:
+            tag, _, _ = await _find_release(
+                client, LLAMACPP_REPO, [_llamacpp_variant_terms()], EXCLUDE_TERMS_NEED
+            )
+    except (httpx.HTTPError, RuntimeError, ValueError) as e:
+        logger.warning(f"No se pudo mirar la última versión de llama.cpp: {e}")
+        return None
+    m = re.fullmatch(r"b(\d+)", tag)
+    _latest["build"] = (time.monotonic(), int(m[1]) if m else None)
+    return _latest["build"][1]
+
+
 _BUILDS: dict[tuple[str, int], int | None] = {}  # (exe, mtime) → build que dice --version
 
 

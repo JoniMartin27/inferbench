@@ -322,6 +322,48 @@ def estimate_param_count(meta: dict[str, Any]) -> int | None:
     return int(untied)
 
 
+def tensor_sizes(data: bytes) -> dict[str, int]:
+    """Nombre → número de elementos de cada tensor. La lista va justo detrás de los metadatos.
+
+    Lanza (struct.error, IndexError o ValueError) si `data` no llega a contenerla entera.
+    """
+    if len(data) < 24 or struct.unpack_from("<I", data)[0] != GGUF_MAGIC:
+        raise ValueError("Not a GGUF file")
+    n_tensores, n_kv = struct.unpack_from("<QQ", data, 8)
+    pos = 24
+    for _ in range(n_kv):
+        _, pos = _read_string(data, pos)
+        (tipo,) = struct.unpack_from("<I", data, pos)
+        _, pos = _read_value(data, pos + 4, tipo)
+    out: dict[str, int] = {}
+    for _ in range(n_tensores):
+        nombre, pos = _read_string(data, pos)
+        (n_dims,) = struct.unpack_from("<I", data, pos)
+        out[nombre] = math.prod(struct.unpack_from(f"<{n_dims}Q", data, pos + 4))
+        pos += 4 + 8 * n_dims + 4 + 8  # dims, tipo y posición
+    if pos > len(data):
+        raise ValueError("Truncated GGUF header")
+    return out
+
+
+def active_params(meta: dict[str, Any], tensores: dict[str, int]) -> int:
+    """Parámetros que intervienen por token: ni los expertos que no se eligen ni las tablas de
+    consulta (`per_layer_token_embd`, de las que se lee una fila). Contados tensor a tensor: por
+    fórmula fallaba en Nemotron (expertos de dos matrices) y en Qwen 4 (tabla de 20B)."""
+    arch = meta["general.architecture"]
+    total = sum(tensores.values())
+    expertos = _entero(meta.get(f"{arch}.expert_count")) or 0
+    if expertos <= 1:
+        return total
+    usados = meta.get(f"{arch}.expert_used_count")
+    usados = max(usados) if isinstance(usados, list) else usados
+    de_expertos = sum(n for t, n in tensores.items() if "_exps." in t)
+    tablas = sum(n for t, n in tensores.items() if t.startswith("per_layer_token_embd"))
+    if not usados or not de_expertos:
+        raise ValueError("MoE without expert tensors")
+    return round(total - tablas - de_expertos * (1 - usados / expertos))
+
+
 def summarize(meta: dict[str, Any]) -> dict[str, Any]:
     """Resumen amigable de la metadata GGUF."""
     arch = meta.get("general.architecture", "?")

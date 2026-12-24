@@ -15,6 +15,7 @@ captura GQA/MQA, que la heurística antigua ignoraba (sobrestimaba la KV hasta 8
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 from pydantic import BaseModel
@@ -86,6 +87,27 @@ QUANT_FACTOR: dict[str, float] = {
 }
 
 
+def quant_factor(quant: str) -> float | None:
+    """Factor de una versión, también de las que no están en la tabla (Q4_K_XL, Q2_K_L…)."""
+    if f := QUANT_FACTOR.get(quant) or QUANT_FACTOR.get(quant.upper()):
+        return f
+    if m := re.match(r"(?i)(I|T)?Q(\d)", quant):
+        # Las «I» gastan los bits que dicen; las demás, algo más.
+        return (int(m[2]) + (0 if m[1] else 0.4)) / 8
+    return {"F32": 4.0, "MXFP4": 0.53}.get(quant.upper())
+
+
+def closest_quant(quants: list[str], wanted: str) -> str:
+    """La versión publicada que menos se aleja de `wanted`; a igualdad, la de más calidad."""
+    if wanted in quants:
+        return wanted
+    objetivo = quant_factor(wanted) or QUANT_FACTOR["Q4_K_M"]
+    return min(
+        quants,
+        key=lambda q: (abs((quant_factor(q) or 0) - objetivo), -(quant_factor(q) or 0)),
+    )
+
+
 def bits_per_weight(quant: str) -> float | None:
     """Bits por peso de una cuantización, o None si no está en la tabla.
 
@@ -93,7 +115,7 @@ def bits_per_weight(quant: str) -> float | None:
     bits/peso y `Q4_K_M` son 4,4. La UI lo enseña porque «IQ1_S» no le dice nada a
     nadie, mientras que «1,5 bits/peso» sí.
     """
-    b = QUANT_FACTOR.get(quant) or QUANT_FACTOR.get(quant.upper())
+    b = quant_factor(quant)
     return round(b * 8, 1) if b else None
 
 
@@ -234,7 +256,9 @@ class EngineOpts(BaseModel):
 
 
 def get_model_size_gb(model: Model, quant: str) -> float:
-    factor = QUANT_FACTOR.get(quant)
+    if model.hf_gguf and (real := model.hf_gguf.sizes.get(quant)):
+        return real
+    factor = quant_factor(quant)
     if factor is None:
         # fallback Q4_K_M
         factor = QUANT_FACTOR["Q4_K_M"]

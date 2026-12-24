@@ -32,7 +32,7 @@
 </p>
 
 <p align="center">
-  <sub>La app en una RTX 3070, en inglés y en español. Las cifras son de pruebas reales. La demo se grabó con otros programas abiertos, así que sus velocidades son más bajas de lo normal. Se han cortado las esperas; nada va acelerado.</sub>
+  <sub>La app en una RTX 3070, en inglés y en español. Las cifras son de pruebas reales. En la demo se han cortado las esperas; nada va acelerado.</sub>
 </p>
 
 ---

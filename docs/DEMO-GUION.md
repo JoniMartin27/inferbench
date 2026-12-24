@@ -111,21 +111,30 @@ la app instalada. Por eso la última escena no llega a enseñarla.
 
 ## Toma publicada
 
-22 de diciembre de 2026, RTX 3070. 59 s y 2,1 MB (la anterior, 40 s y 6,0 MB).
+24 de diciembre de 2026, RTX 3070. 56 s y 2,2 MB.
 
 | Tramo | Segundos |
 |---|---|
 | 1 · Inicio | 0,0 – 4,7 |
-| 2 · Buscar el modelo y ficha | 4,7 – 15,2 |
-| 3 · Elegir, medir y conclusión | 15,2 – 33,3 |
-| 4 · Comparar | 33,3 – 41,3 |
-| 5 · Cargar, conversar y conectar | 41,3 – 58,9 |
+| 2 · Buscar el modelo y ficha | 4,7 – 15,6 |
+| 3 · Elegir, medir y conclusión | 15,6 – 32,3 |
+| 4 · Comparar | 32,3 – 40,1 |
+| 5 · Cargar, conversar y conectar | 40,1 – 55,8 |
 
-Medido durante la grabación: `Q6_K`, 180 tok/s y 87/100; `Q4_K_M`, 205 tok/s y 70/100. **La CPU estaba
-al 100 % por otros programas**, así que las velocidades son bajas para este equipo y la diferencia
-entre las dos versiones es menor que el margen. La toma es anterior a que la conclusión tuviera en
-cuenta ese margen: en ella llama más rápida a `Q4_K_M`, y hoy la app diría que en velocidad no
-hay diferencia clara. La versión recomendada es la misma. Con el equipo libre merece la pena repetirla.
+Medido durante la grabación:
+
+| Versión | Velocidad | Acierto | Espera inicial |
+|---|---|---|---|
+| `Q6_K` (la recomendada) | 248 tok/s | 78/100 | 70 ms |
+| `Q4_K_M` | 320 tok/s | 72/100 | 62 ms |
+
+Medir y Comparar dicen lo mismo: `Q4_K_M` es más rápida y `Q6_K` acierta más. La gráfica estaba libre.
+La CPU iba al 34 % de media en el minuto anterior y al 44 % en la comprobación del grabador, algo por
+encima de su aviso; aun así las velocidades salieron estables (±7 tok/s).
+
+La toma es anterior al examen de preguntas muy difíciles. Hoy el paso de las preguntas tiene un botón más
+y «Todas» cuenta más preguntas, y la ficha de la prueba añade «Acierto por tema». Las cifras y las
+conclusiones no cambian.
 
 ## Comprobar el resultado
 

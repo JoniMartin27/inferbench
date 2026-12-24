@@ -172,7 +172,8 @@ def get_optimal_config(
                 )
                 max_ctx = cabe_ctx
                 if engine_id in {"llamacpp", "ollama"}:
-                    max_ctx = _acotar_contexto_denso(model, snap.vram_gb, quant, cabe_ctx)
+                    kv_tok = compat.get_kv_per_token_gb(model, kv)
+                    max_ctx = _acotar_contexto_denso(model, snap.vram_gb, quant, kv_tok, cabe_ctx)
                 total = (
                     compat.get_model_size_gb(model, quant)
                     + max_ctx * compat.get_kv_per_token_gb(model, kv)
@@ -496,15 +497,21 @@ def _vram_disponible(hw: compat.HardwareSnapshot, presupuesto: float | None) -> 
     return min(presupuesto, hw.vram_gb)
 
 
-def _acotar_contexto_denso(model: Model, vram: float, quant: str, ctx: int) -> int:
+def _acotar_contexto_denso(
+    model: Model, vram: float, quant: str, kv_per_tok_gb: float, ctx: int
+) -> int:
     """`ctx` automático, con tope si el modelo es denso y sus pesos no caben en `vram`.
 
-    Los MoE tienen su propio reparto (`MOE_CONTEXT_RESERVE`) y sin gráfica no hay capas que
-    expulsar. Solo para el contexto automático: el que pide la persona no pasa por aquí.
+    Solo recorta si con ello entran más capas en la gráfica: sin ese premio, quitar contexto
+    no sirve de nada. Los MoE tienen su propio reparto (`MOE_CONTEXT_RESERVE`). El contexto
+    que pide la persona no pasa por aquí.
     """
-    if model.is_moe or vram <= 0 or compat.get_model_size_gb(model, quant) <= vram:
+    tope = DENSE_PARTIAL_CONTEXT
+    if model.is_moe or ctx <= tope or compat.get_model_size_gb(model, quant) <= vram:
         return ctx
-    return min(ctx, DENSE_PARTIAL_CONTEXT)
+    con_tope, _ = _ngl_para_kv(model, vram, quant, tope * kv_per_tok_gb, None)
+    sin_tope, _ = _ngl_para_kv(model, vram, quant, ctx * kv_per_tok_gb, None)
+    return tope if con_tope > sin_tope else ctx
 
 
 def compute_optimal_ngl(
@@ -626,7 +633,7 @@ def plan_llamacpp_run(
     else:
         max_ctx = max(2048, min((int(avail_for_kv / kv_per_tok_gb) // 1024) * 1024, model.max_ctx))
     if not kv_in_ram:  # con la KV en RAM, el contexto no quita sitio a las capas
-        max_ctx = _acotar_contexto_denso(model, vram, quant, max_ctx)
+        max_ctx = _acotar_contexto_denso(model, vram, quant, kv_per_tok_gb, max_ctx)
 
     # ngl para ESTE quant. Con KV en RAM, la KV no cuenta en VRAM (ctx=0 para el cálculo).
     return ngl_for_context(

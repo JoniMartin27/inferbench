@@ -272,7 +272,7 @@ Por defecto, basadas en `core/optimizer.py`:
 
 - **Cuantización óptima**: itera de mayor a menor calidad (Q8 → Q2) hasta que cabe
 - **Plan por run** (`optimizer.plan_llamacpp_run`): el **contexto máximo** y `ngl` se calculan para el **quant que de verdad se ejecuta** y la **KV efectiva elegida** (no para el quant que el optimizer habría elegido) — antes podía dar OOM al correr un quant distinto, o desaprovechar la compresión
-- **Contexto máximo automático** con **KV-cache exacta** de la arquitectura real (`n_layer`·`n_head_kv`·`head_dim`) — captura GQA/MQA. Si un modelo denso no cabe entero en la gráfica, se queda en 8.192 tokens para dejar en ella más capas: cada capa arrastra su parte de la KV. El contexto que se pide a mano se respeta
+- **Contexto máximo automático** con **KV-cache exacta** de la arquitectura real (`n_layer`·`n_head_kv`·`head_dim`) — captura GQA/MQA. Si los pesos de un modelo denso no caben en la gráfica, se queda en 8.192 tokens cuando así entran más capas: cada capa arrastra su parte de la KV. El contexto que se pide a mano se respeta
 - **KV-cache compresión** (`-ctk -ctv`): f16 / q8_0 / q4_0 (+ K/V independientes y presets). La **KV cuantizada fuerza `-fa on`** (llama.cpp lo exige). ⚠️ q4_0 en K es agresivo y puede degradar/romper la generación en modelos pequeños; **q8_0 es el punto dulce**
 - **KV en RAM** (`--no-kv-offload`, preset *Extremo*): libera VRAM y el contexto pasa a limitarlo la RAM
 - **MoE offload** (`--n-cpu-moe N`) para modelos MoE en GPUs pequeñas

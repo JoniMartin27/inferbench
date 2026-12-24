@@ -155,6 +155,13 @@ def test_la_ficha_ensena_el_contexto_acotado():
     assert any("menos capas" in linea for linea in cfg.rationale)
 
 
+def test_el_tope_es_solo_de_los_motores_que_reparten_capas():
+    ollama = optimizer.get_optimal_config("ollama", "qwen2.5-32b", _hw(8.0))
+    assert ollama.context_len == _TOPE
+    vllm = optimizer.get_optimal_config("vllm", "mistral-nemo-12b", _hw(8.0))
+    assert vllm.context_len > _TOPE
+
+
 @pytest.mark.parametrize("ctx", [4096, 32768, 131072])
 def test_el_contexto_pedido_a_mano_se_respeta(monkeypatch, ctx):
     monkeypatch.setattr(optimizer, "native_vram_budget_gb", lambda: 4.7)
@@ -172,6 +179,31 @@ def test_el_tope_no_toca_a_los_que_caben_ni_a_la_kv_en_ram_ni_a_la_cpu():
     assert optimizer.plan_llamacpp_run(m, justa, quant="Q4_K_M", kv_in_ram=True)[0] > _TOPE
     sin_grafica = compat.HardwareSnapshot(vram_gb=0.0, ram_gb=32.0)
     assert optimizer.plan_llamacpp_run(m, sin_grafica, quant="Q4_K_M")[0] > _TOPE
+
+
+@pytest.mark.parametrize("libre", [0.5, 1.0, 1.4])
+def test_sin_sitio_para_mas_capas_no_se_recorta_el_contexto(monkeypatch, libre):
+    # Otro programa ocupa la gráfica: con 8192 tokens tampoco entraría ninguna capa.
+    monkeypatch.setattr(optimizer, "native_vram_budget_gb", lambda: libre)
+    m = get_model("qwen2.5-7b")
+    plan = optimizer.plan_launch(m, _hw(8.0), quant="Q4_K_M", kv_k="f16", kv_v="f16")
+    assert plan.ngl == 0
+    assert plan.ctx > _TOPE
+
+
+@pytest.mark.parametrize("vram", [1.0, 3.0, 4.0, 6.0, 8.0])
+def test_la_ficha_solo_habla_de_capas_si_se_ganan(vram):
+    for model_id in ("qwen2.5-7b", "qwen2.5-32b", "mistral-nemo-12b"):
+        m = get_model(model_id)
+        hw = _hw(vram)
+        snap = compat.HardwareSnapshot.from_hardware(hw)
+        cfg = optimizer.get_optimal_config("llamacpp", model_id, hw, quants=["Q4_K_M"])
+        if not any("menos capas" in linea for linea in cfg.rationale):
+            continue
+        opts = compat.EngineOpts(quant="Q4_K_M", kv_cache=cfg.kv_cache, context_len=4096)
+        cabe = compat.compute_max_context(m, snap, opts, engine_id="llamacpp", is_api=False)
+        sin_tope, _ = optimizer.compute_optimal_ngl(m, snap, "Q4_K_M", cfg.kv_cache, cabe)
+        assert cfg.flags["ngl"] > sin_tope
 
 
 def test_el_tope_no_cambia_el_reparto_de_los_moe(monkeypatch):

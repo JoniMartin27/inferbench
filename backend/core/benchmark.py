@@ -60,6 +60,7 @@ from core.bench.prompts import (  # noqa: F401
     _image_data_url,
     _find_local_mmproj,
     _build_chat_body,
+    NO_THINKING,
     load_prompts,
     get_prompt,
 )
@@ -113,17 +114,6 @@ DEFAULT_BASE_URLS: dict[str, str] = {
 }
 
 API_ENGINES = {"openai", "anthropic", "openrouter", "nvidia"}
-
-# Cómo pedirle a cada motor que conteste sin razonar antes. Las pruebas dan entre 48 y 640
-# tokens: MEDIDO en Qwen3-8B y Qwen3.5-0.8B, se gastaban enteros en el razonamiento y la
-# respuesta llegaba vacía. A los que no saben razonar no les afecta.
-_SIN_PLANTILLA = {"chat_template_kwargs": {"enable_thinking": False}}
-NO_THINKING: dict[str, dict[str, Any]] = {
-    "llamacpp": _SIN_PLANTILLA,
-    "vllm": _SIN_PLANTILLA,
-    "sglang": _SIN_PLANTILLA,
-    "ollama": {"reasoning_effort": "none"},
-}
 
 # En las APIs no hay un modo común de apagarlo (los Claude y GPT actuales contestan 400), y lo
 # que razonan cuenta dentro del tope de tokens: se les deja sitio aparte de la respuesta.

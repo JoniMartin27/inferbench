@@ -73,6 +73,7 @@ export function contextUse({ turns, system = "", draft = "", context }) {
 // Fallo del chat → clave de use.chat.failure.*, o null para enseñar el error tal cual.
 export function chatFailure(message) {
   if (/exceeds? the available context|context size|context length/i.test(message)) return "context";
+  if (/tokens thinking/i.test(message)) return "thinking";
   if (/timed? ?out|ReadTimeout|Could not reach the served engine:\s*"?\}?$/i.test(message)) return "timeout";
   if (/no longer running|No model is ready|could not reach the served engine/i.test(message)) return "gone";
   return null;

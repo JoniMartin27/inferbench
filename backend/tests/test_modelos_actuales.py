@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from core import benchmark as bm
+from core import serve
 from core.benchmark import API_THINKING_TOKENS, BenchmarkRequest, BenchmarkRunner, Prompt
 from core.compat import kv_per_token_mb_f16
 from core.gguf_reader import kv_bytes_per_token
@@ -222,3 +223,33 @@ async def test_el_juez_tambien_se_adapta(monkeypatch, engine, url, esperado):
     assert await bm._llm_judge_score(p, "respuesta", url, "m", {}, engine) == 80
     cuerpo = enviados[0]
     assert {k: v for k, v in cuerpo.items() if k not in ("model", "messages", "stream")} == esperado
+
+
+async def _conversar(monkeypatch, mensaje: dict) -> tuple[dict, dict]:
+    enviados: list[dict] = []
+
+    def servidor(r: httpx.Request) -> httpx.Response:
+        enviados.append(json.loads(r.content))
+        return httpx.Response(200, json={"choices": [{"message": mensaje}]})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(servidor))
+    )
+    mgr = serve.ServeManager()
+    mgr.phase, mgr.engine, mgr.model_id = "ready", "llamacpp", "m"
+    monkeypatch.setattr(mgr, "_engine_running", lambda: True)
+    monkeypatch.setattr(serve.ServeManager, "endpoint", "http://127.0.0.1:8080/v1")
+    r = await mgr.chat([{"role": "user", "content": "hola"}])
+    return enviados[0], r
+
+
+async def test_conversar_pide_respuesta_directa(monkeypatch):
+    cuerpo, r = await _conversar(monkeypatch, {"content": "hola"})
+    assert cuerpo["chat_template_kwargs"] == {"enable_thinking": False}
+    assert r["content"] == "hola"
+
+
+async def test_conversar_explica_una_respuesta_gastada_en_razonar(monkeypatch):
+    with pytest.raises(serve.ServeError, match="tokens thinking"):
+        await _conversar(monkeypatch, {"content": "", "reasoning_content": "a ver…"})

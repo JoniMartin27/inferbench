@@ -301,7 +301,7 @@ Por defecto, basadas en `core/optimizer.py`:
 
 Cada modelo lleva la versión mínima de llama.cpp que necesita (`min_llamacpp`): si la instalada es anterior, se actualiza sola antes de arrancarlo. Las recomendaciones ponen primero los publicados en el último año.
 
-Muchos modelos actuales razonan antes de contestar. En las pruebas con motores locales se les pide que no lo hagan, para que los tokens de cada pregunta sean de la respuesta; en las APIs se les deja sitio aparte. Conversar (`/use`) no lo toca.
+Muchos modelos actuales razonan antes de contestar. En las pruebas con motores locales se les pide que no lo hagan, para que los tokens de cada pregunta sean de la respuesta; en las APIs se les deja sitio aparte. Lo mismo al conversar desde la app o por MCP; quien se conecte al endpoint del motor decide por su cuenta.
 
 > **Sin datos inventados.** Cada entrada se verifica contra HuggingFace antes de añadirse: el repo GGUF existe, el `file_template` se deriva de los archivos reales publicados y se comprueba que el `Q4_K_M` resuelve. La herramienta está en `backend/scripts/` (`verify_models.py` + `merge_models.py` + `enrich_dates.py`); ejecútala para ampliar el catálogo de forma segura. Los modelos enormes partidos en **shards** (`-00001-of-000NN.gguf`, p.ej. DeepSeek-V3, Llama 4 70B+) también se soportan: el catálogo marca `hf_gguf.multipart` y la descarga junta todos los shards (llama.cpp carga las hermanas del mismo directorio).
 

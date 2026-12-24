@@ -98,6 +98,7 @@ export const es = {
     failure: {
       context: "La conversación ya no cabe en la memoria del modelo. Bórrala, o carga el modelo con más memoria de conversación.",
       timeout: "El modelo tardó más de tres minutos y se cortó. Pide una respuesta más corta.",
+      thinking: "El modelo gastó toda la respuesta razonando. Elige una respuesta más larga en Ajustes.",
       gone: "El modelo ya no está cargado. Cárgalo de nuevo; la conversación se conserva.",
     },
   },
@@ -318,6 +319,7 @@ export const en = {
     failure: {
       context: "The conversation no longer fits in the model's memory. Clear it, or load the model with more conversation memory.",
       timeout: "The model took over three minutes and was cut off. Ask for a shorter answer.",
+      thinking: "The model used up the whole answer thinking. Pick a longer answer in Settings.",
       gone: "The model is no longer loaded. Load it again; the conversation is kept.",
     },
   },

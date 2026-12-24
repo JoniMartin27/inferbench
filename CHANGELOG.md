@@ -49,6 +49,7 @@ Todos los cambios notables de InferBench. El formato sigue
 ### Corregido
 - Los modelos que razonan agotaban los tokens de la pregunta pensando y salían con un 0. Ahora
   contestan y, si aun así no llegan, el resultado lo explica.
+- Al conversar con un modelo que razona, la respuesta podía llegar vacía.
 - Los modelos actuales de OpenAI y Anthropic rechazaban las pruebas con un error 400.
 - La memoria de conversación de los modelos híbridos se calculaba varias veces mayor de lo que
   ocupa, y se les daba menos contexto y peor veredicto del que les toca.

@@ -134,6 +134,13 @@ async def test_a_los_motores_locales_se_les_pide_no_razonar(monkeypatch, engine)
     assert (r.raw_output, r.error) == ("hola", "")
 
 
+@pytest.mark.parametrize("engine", ["llamacpp", "vllm", "openai"])
+async def test_llamacpp_mide_el_prompt_entero_y_no_su_cache(monkeypatch, engine):
+    """`cache_prompt` es de llama.cpp: OpenAI rechaza con 400 lo que no conoce."""
+    cuerpo, _ = await _medir(monkeypatch, engine, _sse(_openai(content="hola")), api_key="k")
+    assert cuerpo.get("cache_prompt") is (False if engine == "llamacpp" else None)
+
+
 async def test_ollama_tiene_su_propio_interruptor(monkeypatch):
     cuerpo, _ = await _medir(monkeypatch, "ollama", _sse(_openai(content="hola")))
     assert cuerpo["reasoning_effort"] == "none" and "chat_template_kwargs" not in cuerpo

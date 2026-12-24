@@ -19,7 +19,7 @@ const KNOWN_DETAILS = [
   [/is private or asks you to accept its terms/i, "hubGated"],
   [/does not exist on Hugging Face/i, "hubNotFound"],
   [/Hugging Face is limiting requests/i, "hubBusy"],
-  [/Could not reach Hugging Face|Hugging Face answered HTTP/i, "hubOffline"],
+  [/Could not reach Hugging Face|Hugging Face answered HTTP|Hugging Face sent an unexpected/i, "hubOffline"],
   [/has no GGUF file that llama\.cpp can load/i, "hubNoGguf"],
   [/does not publish all the parts of the model/i, "hubIncomplete"],
   [/is an add-on for another model/i, "hubAddon"],

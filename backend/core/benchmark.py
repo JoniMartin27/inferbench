@@ -1020,8 +1020,9 @@ class BenchmarkRunner:
                     model, self.req.quant, progress=model_progress, cancel_event=self.cancelled
                 )
             except RuntimeError as e:
-                # Probable: cuantización inexistente. Reintentar con Q4_K_M.
-                if self.req.quant != "Q4_K_M":
+                # Probable: cuantización inexistente. Reintentar con Q4_K_M, si la hay.
+                ficheros = model.hf_gguf.files if model.hf_gguf else {}
+                if self.req.quant != "Q4_K_M" and (not ficheros or "Q4_K_M" in ficheros):
                     await self.emit(
                         {
                             "type": "log",

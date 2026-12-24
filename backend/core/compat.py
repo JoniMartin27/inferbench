@@ -20,7 +20,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from .hardware import SINGLE_GPU_ENGINES, HardwareInfo
+from .hardware import NVIDIA_ONLY_ENGINES, SINGLE_GPU_ENGINES, HardwareInfo
 from .models_catalog import Model
 
 # VRAM que gasta el motor aparte de pesos y KV (contexto, buffers de cómputo).
@@ -240,7 +240,9 @@ class HardwareSnapshot(BaseModel):
         `reserve_display=False` (la memoria entera) es solo para planificar un arranque, que ya se
         acota a la VRAM libre medida.
         """
-        if engine in SINGLE_GPU_ENGINES:
+        if engine in NVIDIA_ONLY_ENGINES and hw.gpus and hw.gpus[0].vendor in ("amd", "intel"):
+            vram = 0.0
+        elif engine in SINGLE_GPU_ENGINES:
             vram = hw.usable_primary_gb if reserve_display else hw.primary_vram_gb
         else:
             vram = hw.usable_vram_gb if reserve_display else hw.total_vram_gb

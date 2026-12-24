@@ -364,8 +364,8 @@ def _install_complete(directory: Path, exe_name: str, terms: list[str]) -> bool:
             return True
         if quiere == "cuda" and "win" in terms:
             return False
-        solo_cpu = any(directory.glob("*ggml-cpu*")) and not (
-            any(directory.glob("*ggml-cuda*")) or any(directory.glob("*ggml-vulkan*"))
+        solo_cpu = any(directory.glob("*ggml-cpu*")) and not any(
+            any(directory.glob(f"*ggml-{b}*")) for b in ("cuda", "vulkan", "hip", "sycl", "opencl")
         )
         return not solo_cpu
     # `wanted_cuda` es de cuando solo se sabía acelerar con NVIDIA.

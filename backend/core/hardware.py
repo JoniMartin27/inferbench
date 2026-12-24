@@ -31,6 +31,11 @@ NATIVE_MARGIN_GB = 0.8
 
 # Los que cargan el modelo en una sola tarjeta aunque haya más. llama.cpp y Ollama lo reparten.
 SINGLE_GPU_ENGINES = {"vllm", "sglang", "tgi", "stablediffusion"}
+# Las imágenes de Docker que descargamos son las de CUDA.
+NVIDIA_ONLY_ENGINES = {"vllm", "sglang", "tgi"}
+
+# «AMD Radeon(TM) 8060S Graphics» va dentro del procesador; una «Radeon RX 7800 XT», no.
+_AMD_INTEGRADA = re.compile(r"(?i)graphics\W*$")
 
 
 class GPUInfo(BaseModel):
@@ -370,7 +375,11 @@ def _detect_static() -> tuple[CPUInfo, tuple[GPUInfo, ...]]:
     otras = _detect_windows() or _detect_sysfs()
     if not any(g.vendor == "amd" for g in otras):
         otras += _detect_amd()
-    gpus.extend(g for g in otras if g.vram_gb >= MIN_DEDICATED_GB)
+    otras = [g for g in otras if g.vram_gb >= MIN_DEDICATED_GB]
+    aparte = [g for g in otras if g.vendor != "amd" or not _AMD_INTEGRADA.search(g.name)]
+    # Una integrada con memoria reservada (Ryzen AI Max) sirve sola; llama.cpp la ignora si hay
+    # una dedicada.
+    gpus.extend(aparte or otras)
     gpus.extend(_detect_apple())
     return cpu, tuple(gpus)
 

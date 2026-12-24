@@ -68,7 +68,6 @@ def leer_repo(repo: str) -> dict[str, Any]:
     ficheros = {s["rfilename"]: s.get("size") or 0 for s in datos.get("siblings", [])}
     enteros: dict[str, tuple[str, str, int]] = {}
     partidos: dict[str, tuple[str, str, int]] = {}
-    trozos: list[str] = []
     for ruta, tamano in sorted(ficheros.items()):
         nombre = ruta.rsplit("/", 1)[-1]
         m = _FICHERO.fullmatch(nombre)
@@ -77,17 +76,14 @@ def leer_repo(repo: str) -> dict[str, Any]:
             continue
         plantilla, quant, trozo = f"{m[1]}{{quant}}.gguf", m[2], m[3]
         if trozo:
-            _, primera, suma = partidos.get(quant, (plantilla, ruta, 0))
-            partidos[quant] = (plantilla, primera, suma + tamano)
-            if quant == "Q4_K_M":
-                trozos.append(ruta)
+            partidos.setdefault(quant, (plantilla, ruta, tamano))
         elif "/" not in ruta:
             enteros[quant] = (plantilla, ruta, tamano)
     return {
         "repo": repo,
         "enteros": enteros,
         "partidos": partidos,
-        "trozos": trozos,
+        "versiones": {v.quant: v for v in hf_hub.versions_of(ficheros)},
         "mmproj": [f for f in ficheros if re.match(r"(?i)mmproj.*\.gguf$", f)],
         "params": (datos.get("gguf") or {}).get("total"),
         "card": datos.get("cardData") or {},
@@ -181,8 +177,14 @@ def verificar(c: dict[str, Any]) -> dict[str, Any]:
     partido = "Q4_K_M" not in r["enteros"]
     plantilla, ruta, tamano = r["partidos" if partido else "enteros"]["Q4_K_M"]
 
-    meta, tensores = leer_cabecera(r["repo"], ruta)
-    for otro in r["trozos"][1:] if partido else ():
+    trozos = [ruta]
+    if partido:
+        # Un repo puede traer dos juegos de la misma versión, en carpetas distintas.
+        if "Q4_K_M" not in r["versiones"]:
+            raise Descartado("al Q4_K_M le falta algún trozo")
+        trozos, tamano = r["versiones"]["Q4_K_M"].files, r["versiones"]["Q4_K_M"].size
+    meta, tensores = leer_cabecera(r["repo"], trozos[0])
+    for otro in trozos[1:]:
         tensores |= leer_cabecera(r["repo"], otro)[1]
     s = gguf_reader.summarize(meta)
     total = sum(tensores.values())
@@ -209,8 +211,9 @@ def verificar(c: dict[str, Any]) -> dict[str, Any]:
         if licencia in ("", "other"):
             licencia = card.get("license_name") or card.get("license") or licencia
     hf_gguf: dict[str, Any] = {"repo": r["repo"], "file_template": plantilla}
-    if partido:
-        hf_gguf["multipart"] = True
+    if r["partidos"] and "Q4_K_M" in r["versiones"]:
+        hf_gguf["files"] = {q: v.files for q, v in r["versiones"].items() if q}
+        hf_gguf["sizes"] = {q: round(v.size / 1024**3, 3) for q, v in r["versiones"].items() if q}
     tags = list(c["tags"])
     if "vision" in tags:
         # f16 antes que bf16 o f32: lo aceptan todas las gráficas y ocupa la mitad que f32.

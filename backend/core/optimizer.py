@@ -760,9 +760,14 @@ def _libre_sin_nvidia(hw: HardwareInfo) -> float | None:
         # La integrada también sale en la lista, con la RAM por memoria: se busca cada tarjeta
         # por su tamaño. La que el motor no ve (falta su driver) no cuenta.
         suya = min(vistas, key=lambda v: abs(v[0] - gpu.vram_gb), default=None)
-        if suya and abs(suya[0] - gpu.vram_gb) <= gpu.vram_gb * 0.15:
+        if suya and abs(suya[0] - gpu.vram_gb) > gpu.vram_gb * 0.15:
+            suya = None
+        if not suya and len(hw.gpus) == 1:
+            # A una integrada con memoria reservada, Vulkan le suma además la RAM compartida.
+            suya = min((v for v in vistas if v[0] > gpu.vram_gb), default=None)
+        if suya:
             vistas.remove(suya)
-            libre += max(0.0, suya[1] - NATIVE_MARGIN_GB)
+            libre += max(0.0, min(suya[1], gpu.vram_gb) - NATIVE_MARGIN_GB)
     return round(libre, 2) or 0.01
 
 

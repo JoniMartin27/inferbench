@@ -208,7 +208,7 @@ def _error(status: int, repo: str = "") -> HubError:
             f"{repo} is private or asks you to accept its terms on Hugging Face first.",
         )
     if status == 404:
-        return HubError(404, "notFound", f"{repo} does not exist on Hugging Face.")
+        return HubError(404, "notFound", f"{repo} does not exist on Hugging Face or is private.")
     if status == 429:
         return HubError(503, "busy", "Hugging Face is limiting requests. Try again in a minute.")
     return HubError(502, "offline", f"Hugging Face answered HTTP {status}.")
@@ -226,8 +226,16 @@ async def _get(
     except httpx.HTTPError as e:
         raise HubError(502, "offline", f"Could not reach Hugging Face: {e}") from e
     if r.status_code >= 400:
-        raise _error(r.status_code, repo)
+        # Sin sesión, la API contesta 401 tanto a lo privado como a lo que no existe.
+        raise _error(404 if r.status_code == 401 else r.status_code, repo)
     return r
+
+
+def _json(r: httpx.Response) -> Any:
+    try:
+        return r.json()
+    except ValueError as e:  # la página de acceso de una wifi, por ejemplo
+        raise HubError(502, "offline", "Hugging Face sent an unexpected answer.") from e
 
 
 async def _get_start(client: httpx.AsyncClient, url: str, n: int, repo: str) -> bytes:
@@ -267,7 +275,14 @@ async def _header(
             break
         try:
             return await asyncio.to_thread(_parse_header, data)
-        except (struct.error, IndexError, ValueError, OverflowError, MemoryError):
+        except (
+            struct.error,
+            LookupError,
+            ValueError,
+            ArithmeticError,
+            MemoryError,
+            RecursionError,
+        ):
             continue  # la cabecera no cabe en este rango
     raise HubError(422, "unreadable", f"The GGUF header of {repo} could not be read.")
 
@@ -351,7 +366,7 @@ async def read(repo: str) -> Model:
     if not _REPO.fullmatch(repo) or "--" in repo or ".." in repo:
         raise HubError(400, "badName", "Use the «owner/model» name shown on Hugging Face.")
     async with _client() as client:
-        datos = (await _get(client, f"{HF}/api/models/{repo}?blobs=true", repo=repo)).json()
+        datos = _json(await _get(client, f"{HF}/api/models/{repo}?blobs=true", repo=repo))
         # Un repositorio renombrado contesta con su nombre nuevo.
         repo = datos.get("id") or repo
         ficheros = {s["rfilename"]: s.get("size") or 0 for s in datos.get("siblings") or []}
@@ -370,7 +385,13 @@ async def read(repo: str) -> Model:
             tensores |= otros
 
     arch = str(meta.get("general.architecture") or "")
-    s = gguf_reader.summarize(meta)
+    ilegible = HubError(422, "unreadable", f"The GGUF header of {repo} could not be read.")
+    try:
+        s = await asyncio.to_thread(gguf_reader.summarize, meta)
+    except (TypeError, ValueError, ArithmeticError) as e:
+        raise ilegible from e
+    if (s["n_layer"] or 0) > gguf_reader.MAX_ARRAY_POR_CAPA:
+        raise ilegible
     if meta.get("general.type") in ("adapter", "mmproj") or not s["n_layer"]:
         raise HubError(422, "notAModel", f"{repo} is an add-on for another model.")
     if _NOT_CHAT.match(arch):
@@ -601,7 +622,7 @@ async def search(
     async with _client() as client:
         r = await _get(client, url)
     hw = compat.HardwareSnapshot.from_hardware(await asyncio.to_thread(detect_hardware))
-    filas = [f for d in r.json() if (f := _row(d, hw))]
+    filas = [f for d in _json(r) if (f := _row(d, hw))]
     if min_b is not None or max_b is not None:
         # HF filtra por su propia cuenta, que a veces es la de una pieza suelta.
         filas = [

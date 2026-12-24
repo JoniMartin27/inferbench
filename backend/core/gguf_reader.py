@@ -48,6 +48,8 @@ _TIPOS_NUMERICOS = {
 
 # Ningún modelo se acerca a tantas capas; un array más largo no es un dato por capa.
 MAX_ARRAY_POR_CAPA = 1024
+# Las que admite ggml. Sin tope, una cabecera hostil multiplica enteros gigantes sin soltar el GIL.
+MAX_DIMS = 4
 
 
 def _read_string(data: bytes, offset: int) -> tuple[str, int]:
@@ -194,7 +196,7 @@ def _por_capa(v: Any, n: int) -> list[int] | None:
     """Un campo entero de la cabecera como lista de `n` capas, venga como venga."""
     if isinstance(v, list):
         return [int(x) for x in v[:n]] if len(v) >= n else None
-    return [v] * n if type(v) is int else None
+    return [v] * n if type(v) is int and n <= MAX_ARRAY_POR_CAPA else None
 
 
 def kv_bytes_per_token(meta: dict[str, Any]) -> int | None:
@@ -339,6 +341,8 @@ def tensor_sizes(data: bytes) -> dict[str, int]:
     for _ in range(n_tensores):
         nombre, pos = _read_string(data, pos)
         (n_dims,) = struct.unpack_from("<I", data, pos)
+        if n_dims > MAX_DIMS:
+            raise ValueError("Invalid GGUF tensor")
         out[nombre] = math.prod(struct.unpack_from(f"<{n_dims}Q", data, pos + 4))
         pos += 4 + 8 * n_dims + 4 + 8  # dims, tipo y posición
     if pos > len(data):

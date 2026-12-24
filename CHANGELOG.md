@@ -32,6 +32,8 @@ Todos los cambios notables de InferBench. El formato sigue
 
 ### Cambiado
 - Las recomendaciones ponen primero los modelos publicados en el último año.
+- Cuando un modelo no cabe ni en la RAM se recomienda la versión más ligera sin bajar de
+  Q4_K_M, que es la que menos lee del disco.
 - Las pruebas con llama.cpp, Ollama, vLLM y SGLang piden al modelo que conteste sin razonar antes; en las APIs se
   deja sitio aparte para el razonamiento. Las notas de los modelos que razonan no se pueden
   comparar con las de versiones anteriores.

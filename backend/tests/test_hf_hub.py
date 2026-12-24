@@ -453,4 +453,34 @@ def test_rutas(hub):
     assert api.delete(f"/api/models/hub/{mid}").status_code == 200
     assert api.get(f"/api/models/{mid}").status_code == 404
     r = api.post("/api/models/hub", json={"repo": "no/existe"})
-    assert r.status_code == 403 and "no/existe" in r.json()["detail"]
+    assert r.status_code == 404 and "no/existe" in r.json()["detail"]
+
+
+# --- Cabeceras hostiles --------------------------------------------------------------------------
+
+
+def test_un_tensor_con_miles_de_dimensiones_no_bloquea():
+    """Multiplicarlas retenía el GIL segundos o minutos, y con él todo el backend."""
+    datos = struct.pack("<IIQQ", 0x46554747, 3, 1, 0) + _texto("a")
+    datos += struct.pack("<I", 30_000) + b"\xff" * 8 * 30_000 + bytes(12)
+    with pytest.raises(ValueError, match="Invalid GGUF tensor"):
+        gguf_reader.tensor_sizes(datos)
+
+
+def test_una_cabecera_con_millones_de_capas_se_rechaza(hub):
+    hub("a/b-GGUF", {"m-Q4_K_M.gguf": GB}, _cabecera(**{"llama.block_count": 2**32 - 1}))
+    with pytest.raises(hf_hub.HubError) as e:
+        asyncio.run(hf_hub.read("a/b-GGUF"))
+    assert e.value.code == "unreadable"
+
+
+@pytest.mark.parametrize(
+    ("respuesta", "codigo"), [((401, "{}"), "notFound"), ((200, "<html>"), "offline")]
+)
+def test_lo_que_no_existe_y_lo_que_no_es_json_dan_un_error_claro(monkeypatch, respuesta, codigo):
+    estado, cuerpo = respuesta
+    red = httpx.MockTransport(lambda _: httpx.Response(estado, text=cuerpo))
+    monkeypatch.setattr(hf_hub, "_client", lambda: httpx.AsyncClient(transport=red))
+    with pytest.raises(hf_hub.HubError) as e:
+        asyncio.run(hf_hub.read("a/b-GGUF"))
+    assert e.value.code == codigo

@@ -80,6 +80,27 @@ def test_sin_nvidia_se_planifica_con_lo_que_dice_el_motor(monkeypatch, vistas, l
     assert (plan.ngl == 0) is (vistas == [])
 
 
+@pytest.mark.parametrize(("reservada", "vista", "libre"), [(96.0, 112.0, 95.2), (4.0, 18.0, 3.2)])
+def test_una_integrada_con_memoria_reservada_arranca_en_la_grafica(
+    monkeypatch, reservada, vista, libre
+):
+    """Vulkan suma a la reservada la RAM compartida, y no se parecen en tamaño."""
+    monkeypatch.setattr(binary_manager, "llamacpp_devices", lambda: [(vista, vista - 1)])
+    monkeypatch.setattr(optimizer, "native_vram_budget_gb", lambda: 0.0)
+    monkeypatch.setattr(optimizer, "gpu_memory_gb", lambda: (0.0, 0.0))
+    modelo, hw = get_model("llama-3.1-8b"), _hw(("amd", reservada), ram=32.0)
+    plan = optimizer.plan_launch(modelo, hw, quant="Q4_K_M", kv_k="f16", kv_v="f16")
+    assert plan.vram_budget_gb == pytest.approx(libre)
+    assert plan.ngl > 0
+
+
+def test_los_motores_de_cuda_no_cuentan_con_una_amd():
+    snap = compat.HardwareSnapshot.from_hardware
+    hw = _hw(("amd", 16.0))
+    assert snap(hw, "vllm").vram_gb == snap(hw, "tgi").vram_gb == 0.0
+    assert snap(hw, "llamacpp").vram_gb == snap(hw, "stablediffusion").vram_gb == 12.0
+
+
 def test_en_un_equipo_sin_grafica_no_se_le_pregunta_al_motor(monkeypatch):
     monkeypatch.setattr(binary_manager, "llamacpp_devices", lambda: pytest.fail("no hace falta"))
     assert optimizer._libre_sin_nvidia(_hw()) is None
@@ -192,3 +213,14 @@ def test_en_linux_el_motor_encuentra_las_bibliotecas_de_su_carpeta(monkeypatch, 
     assert ruta["LD_LIBRARY_PATH"].endswith("/opt/x")
     monkeypatch.setattr(native_runtime.sys, "platform", "win32")
     assert native_runtime.engine_env(exe)["LD_LIBRARY_PATH"] == "/opt/x"
+
+
+@pytest.mark.parametrize("dedicada", [True, False])
+def test_una_integrada_grande_solo_cuenta_si_no_hay_dedicada(monkeypatch, solo, dedicada):
+    solo("Windows")
+    integrada = GPUInfo(vendor="amd", name="AMD Radeon(TM) 8060S Graphics", vram_gb=4.0, index=1)
+    rx = GPUInfo(vendor="amd", name="AMD Radeon RX 7800 XT", vram_gb=16.0, index=0)
+    monkeypatch.setattr(
+        hardware, "_detect_windows", lambda: [rx, integrada] if dedicada else [integrada]
+    )
+    assert hardware.detect_hardware().gpus == ([rx] if dedicada else [integrada])

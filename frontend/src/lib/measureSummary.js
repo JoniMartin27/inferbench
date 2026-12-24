@@ -80,8 +80,6 @@ export function versionRows({ queue, runs, current, results, failures, substitut
   });
 }
 
-const SAME_SCORE = 3; // puntos: menos que eso no distingue dos versiones
-
 /*
   Qué versión compensa: la más ligera de las que aciertan prácticamente lo mismo que la mejor,
   salvo que otra de ellas vaya claramente más deprisa. Las medias y qué es «claramente» salen de
@@ -110,8 +108,8 @@ export function bestVersion(rows) {
   const faster = (a, b) => clearlyBetter("speed", a, b) && !leaders.includes(b.run_id);
   const finest = (list) => list.reduce((a, b) => (b.score > a.score ? b : a));
 
-  const top = finest(scored).score;
-  const near = scored.filter((r) => top - r.score <= SAME_SCORE);
+  const top = finest(scored);
+  const near = scored.filter((r) => !clearlyBetter("score", top, r));
   const [best, ...ties] = near
     .filter((r) => !near.some((o) => faster(o, r)))
     .sort((a, b) => (quantBits(a.quant) ?? 0) - (quantBits(b.quant) ?? 0));

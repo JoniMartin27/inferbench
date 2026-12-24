@@ -102,6 +102,8 @@ test("lo que no vale se aparta al enviar, sin borrarlo del formulario", () => {
   assert.deepEqual(form.prompts, ["chat", "vision-scene"]);
   const vision = { ...MODEL, tags: ["vision"] };
   assert.deepEqual(resolveForm(form, { model: vision, quants: QUANTS }).prompts, ["chat", "vision-scene"]);
+  // Sin modelo aún no se sabe: contar menos de lo marcado parecería un fallo.
+  assert.deepEqual(resolveForm({ ...form, model: null }).prompts, ["chat", "vision-scene"]);
 });
 
 test("creatividad y top_p se envían como números; vacíos, con su valor de fábrica", () => {

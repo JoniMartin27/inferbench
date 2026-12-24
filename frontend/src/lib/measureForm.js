@@ -7,6 +7,7 @@ import {
   buildRunBody,
   buildSweepBase,
   canSee,
+  formModelId,
   formFromBody,
   isComparing,
   missing,
@@ -108,7 +109,8 @@ export function resolveForm(form, { model, quants, optimal, localFile } = {}) {
     // Ollama usa la versión de su etiqueta: apuntar otra falsearía el resultado.
     out.quant = "";
   }
-  const sees = canSee(out, model);
+  // Sin modelo elegido aún no se sabe si ve imágenes: se respeta lo marcado.
+  const sees = canSee(out, model) || !formModelId(out);
   out.prompts = form.prompts.filter((id) => sees || !PROMPTS.find((p) => p.id === id)?.vision);
   out.sampling = {
     temperature: number(form.sampling.temperature, EMPTY_FORM.sampling.temperature),

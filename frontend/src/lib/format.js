@@ -20,8 +20,15 @@ export const formatGb = (value, lang) =>
 export const formatPercent = (value, lang, decimals = 0) =>
   isNumber(value) ? `${formatNumber(value, lang, decimals)} %` : NO_DATA;
 
-export const formatSpeed = (tps, lang) =>
-  isNumber(tps) ? `${formatNumber(tps, lang, tps < 10 ? 1 : 0)} tok/s` : NO_DATA;
+export const formatSpeed = (tps, lang, decimals = tps < 10 ? 1 : 0) =>
+  isNumber(tps) ? `${formatNumber(tps, lang, decimals)} tok/s` : NO_DATA;
+
+// Dos velocidades que se van a comparar en una frase: con los decimales que hagan falta para que no
+// salga «120 frente a 120».
+export function formatSpeeds(a, b, lang) {
+  const pair = (decimals) => [formatSpeed(a, lang, decimals), formatSpeed(b, lang, decimals)];
+  return [undefined, 1].map(pair).find(([x, y]) => x !== y) ?? pair(2);
+}
 
 export const formatMs = (ms, lang) => {
   if (!isNumber(ms)) return NO_DATA;

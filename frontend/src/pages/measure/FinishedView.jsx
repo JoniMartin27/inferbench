@@ -2,7 +2,7 @@
 import { useI18n, useT } from "../../i18n/index.jsx";
 import { useModelName } from "../../components/domain.jsx";
 import { humanizeError } from "../../lib/errors.js";
-import { NO_DATA, formatMs, formatNumber, formatSpeed } from "../../lib/format.js";
+import { NO_DATA, formatMs, formatNumber, formatSpeed, formatSpeeds } from "../../lib/format.js";
 import { bestVersion, failureHelp, speedLevel, summarize, versionRows, wordsPerSecond } from "../../lib/measureSummary.js";
 import { ENGINES, isCloud } from "../../lib/domain.js";
 import { useBenchmark } from "../../state/benchmark.jsx";
@@ -62,17 +62,18 @@ function SpeedSentence({ summary }) {
 function BestSentence({ verdict }) {
   const { t, lang } = useI18n();
   const { best, other, reason, prompts } = verdict;
-  const faster = Math.abs(best.tps / other.tps - 1) * 100;
+  const faster = Math.abs(best.speed / other.speed - 1) * 100;
+  const [speed, otherSpeed] = formatSpeeds(best.speed, other.speed, lang);
   return (
     <>
       {t(`measure.best.${reason}`, {
         best: best.quant,
         other: other.quant,
-        score: formatNumber(best.quality, lang),
-        otherScore: formatNumber(other.quality, lang),
-        speed: formatSpeed(best.tps, lang),
-        otherSpeed: formatSpeed(other.tps, lang),
-        faster: formatNumber(faster, lang),
+        score: formatNumber(best.score, lang),
+        otherScore: formatNumber(other.score, lang),
+        speed,
+        otherSpeed,
+        faster: formatNumber(faster, lang, faster < 0.1 ? 2 : faster < 10 ? 1 : 0),
       })}{" "}
       {prompts < 5 && <span className="text-muted">{t("measure.best.fewQuestions", { n: prompts })}</span>}
     </>
@@ -85,11 +86,14 @@ function Actions({ last, config, ids, versions, results }) {
   const history = isEnabled("history");
   const comparing = last.kind === "sweep";
   const measured = ids.filter((id) => results.some((r) => r.run_id === id && !r.error));
-  const details = measured.length > 1 ? `/results/compare?ids=${measured.join(",")}` : measured.length ? `/results/${measured[0]}` : null;
+  const verdict = comparing ? bestVersion(versions) : null;
+  // Las mismas pruebas de las que sale la conclusión: con otra a medias, la comparación diría otra cosa.
+  const compared = verdict?.run_ids ?? measured;
+  const details = measured.length > 1 ? `/results/compare?ids=${compared.join(",")}` : measured.length ? `/results/${measured[0]}` : null;
   const repeat = ids.length && history ? `/measure?repeat=${ids[0]}${comparing ? `&versions=${versions.map((v) => v.quant).join(",")}` : ""}` : "/measure";
   // Usar solo carga modelos del catálogo con llama.cpp.
   const usable = config?.engine === "llamacpp" && !config.local_path && !last.failed && measured.length > 0 && isEnabled("serve");
-  const quant = comparing ? bestVersion(versions)?.best.quant : config?.quant;
+  const quant = comparing ? verdict?.best.quant : config?.quant;
   return (
     <div className="flex flex-wrap gap-3">
       {details && history && (

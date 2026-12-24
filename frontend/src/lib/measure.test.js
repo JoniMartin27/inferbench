@@ -40,7 +40,11 @@ import {
   lossOptionInvalid,
   versionSizeGb,
 } from "./compressionLoss.js";
+import { fairStats, winner } from "./compareRuns.js";
+import { quantBits } from "./domain.js";
+import { formatSpeeds } from "./format.js";
 import { INITIAL_PROGRESS, reduceProgress } from "./liveRun.js";
+import { summarizeRun } from "./runSummary.js";
 
 const QUANTS = [
   { quant: "Q8_0", status: "partial", size_gb: 8 },
@@ -290,7 +294,93 @@ test("solo se comparan las preguntas que han contestado todas", () => {
   ]);
   const out = bestVersion(rows);
   assert.equal(out.prompts, 1);
-  assert.equal(out.other.quality, 100);
+  assert.equal(out.other.score, 100);
+});
+
+// versions: { versión: [tok/s, margen, acierto] }, cada una con tres pasadas de una pregunta.
+const sweep = (versions) => {
+  const queue = Object.keys(versions);
+  const results = queue.map((quant) => {
+    const [tps, tps_std, quality] = versions[quant];
+    return { ...result(quant, "chat", tps, quality), tps_std, n_samples: 3 };
+  });
+  const rows = versionRows({
+    queue, results, runs: queue.map((run_id) => ({ run_id })), current: null, failures: [], substitutions: {}, total: 1, finished: true,
+  });
+  // Lo que enseña «Ver comparación completa» con las mismas pruebas.
+  const summaries = queue.map((id) =>
+    summarizeRun({ run: { id, engine: "llamacpp", status: "done", opts_json: "{}" }, results: results.filter((x) => x.run_id === id) }),
+  );
+  return { best: bestVersion(rows), speed: winner("speed", fairStats(summaries).stats) };
+};
+const said = ({ best }) => [best.best.quant, best.other.quant, best.reason];
+
+test("si la diferencia de velocidad cabe en el margen, no se llama más rápida a ninguna", () => {
+  const noisy = sweep({ Q6_K: [180, 29, 87], Q4_K_M: [205, 42, 70] });
+  assert.deepEqual(noisy.speed.tied, ["Q6_K"]);
+  assert.deepEqual(said(noisy), ["Q6_K", "Q4_K_M", "betterScore"]);
+  // Las mismas medias con poco margen: ahí sí hay una más rápida.
+  assert.deepEqual(said(sweep({ Q6_K: [180, 2, 87], Q4_K_M: [205, 3, 70] })), ["Q6_K", "Q4_K_M", "worthSlower"]);
+  assert.deepEqual(said(sweep({ Q6_K: [180, 29, 71], Q4_K_M: [205, 42, 70] })), ["Q4_K_M", "Q6_K", "tie"]);
+  // Poca diferencia, pero mayor que el margen: la comparación la da por clara.
+  assert.deepEqual(said(sweep({ Q6_K: [100, 0.5, 71], Q4_K_M: [103, 0.5, 70] })), ["Q4_K_M", "Q6_K", "fasterSame"]);
+});
+
+test("con tres versiones, una muy irregular no cambia lo que dice la comparación", () => {
+  // Q2_K empata con las otras dos, que entre ellas sí se distinguen.
+  const out = sweep({ Q8_0: [90, 1, 90], Q4_K_M: [100, 1, 90], Q2_K: [105, 30, 20] });
+  assert.deepEqual(out.speed.tied, ["Q4_K_M", "Q8_0"]);
+  assert.deepEqual(said(out), ["Q4_K_M", "Q8_0", "tie"]);
+});
+
+test("la comparación se abre con las pruebas del veredicto, sin las que quedaron a medias", () => {
+  const speeds = { Q8_0: [[100, 12], [101, 1], [101, 1]], Q4_K_M: [[110, 12], [111, 1], [111, 1]], Q2_K: [[120, 12]] };
+  const queue = Object.keys(speeds);
+  const results = queue.flatMap((quant) =>
+    speeds[quant].map(([tps, tps_std], i) => ({ ...result(quant, ["chat", "code", "summary"][i], tps, 90), tps_std, n_samples: 3 })),
+  );
+  const base = { queue, results, runs: queue.map((run_id) => ({ run_id })), current: null, substitutions: {}, total: 3, finished: true };
+  const speedOf = (ids) =>
+    winner("speed", fairStats(ids.map((id) => summarizeRun({ run: { id, engine: "llamacpp", status: "done", opts_json: "{}" }, results: results.filter((x) => x.run_id === id) }))).stats);
+  for (const ending of [{ cancelled: true, failures: [] }, { failures: [{ run_id: "Q2_K", error: "x" }] }]) {
+    const out = bestVersion(versionRows({ ...base, ...ending }));
+    assert.deepEqual([out.best.quant, out.reason, out.prompts, out.run_ids], ["Q4_K_M", "winsBoth", 3, ["Q8_0", "Q4_K_M"]]);
+    assert.deepEqual([speedOf(out.run_ids).id, speedOf(out.run_ids).tied], ["Q4_K_M", []]);
+  }
+  // Con la que quedó a medias solo hay una pregunta común, y ahí no se distinguen.
+  assert.deepEqual(speedOf(queue).tied, ["Q4_K_M", "Q8_0"]);
+});
+
+test("tres puntos de acierto no distinguen dos versiones; más, sí", () => {
+  // 64,4 − 61,4 no da 3 exacto en coma flotante.
+  for (const [a, b] of [[64.4, 61.4], [65.4, 62.4], [3.1, 0.1], [90, 87]])
+    assert.ok(["tie", "betterScore"].includes(sweep({ Q8_0: [100, 5, a], Q4_K_M: [100, 5, b] }).best.reason), `${a} ${b}`);
+  assert.deepEqual(said(sweep({ Q8_0: [100, 5, 90], Q4_K_M: [100, 5, 87] })), ["Q4_K_M", "Q8_0", "tie"]);
+  assert.deepEqual(said(sweep({ Q8_0: [100, 5, 90], Q4_K_M: [100, 5, 86] })), ["Q8_0", "Q4_K_M", "betterScore"]);
+});
+
+test("dos velocidades distintas no se enseñan iguales", () => {
+  assert.deepEqual(formatSpeeds(205, 180, "es"), ["205 tok/s", "180 tok/s"]);
+  assert.deepEqual(formatSpeeds(120.4, 120.1, "es"), ["120,4 tok/s", "120,1 tok/s"]);
+  assert.deepEqual(formatSpeeds(8.12, 8.14, "en"), ["8.12 tok/s", "8.14 tok/s"]);
+});
+
+test("Medir nunca contradice a la comparación completa", () => {
+  const options = [80, 100, 104, 130].flatMap((tps) => [1, 15, 40].flatMap((std) => [40, 88, 90].map((q) => [tps, std, q])));
+  const seen = new Set();
+  for (const a of options)
+    for (const b of options)
+      for (const c of [null, [80, 1, 90], [110, 1, 40], [110, 40, 89], [130, 15, 90]]) {
+        const { best: out, speed } = sweep(c ? { Q8_0: a, Q4_K_M: b, Q2_K: c } : { Q8_0: a, Q4_K_M: b });
+        const { best, other, reason } = out;
+        const fastest = [speed.id, ...speed.tied];
+        const context = JSON.stringify({ a, b, c, best: best.quant, other: other.quant, reason });
+        seen.add(reason);
+        if (reason === "worthSlower") assert.ok(other.run_id === speed.id && !fastest.includes(best.run_id) && other.score < best.score, context);
+        if (["winsBoth", "fasterSame"].includes(reason)) assert.ok(best.speed > other.speed && !fastest.includes(other.run_id), context);
+        if (reason === "tie") assert.ok(quantBits(best.quant) < quantBits(other.quant), context);
+      }
+  assert.equal(seen.size, 5);
 });
 
 test("velocidad en lenguaje llano y ayuda según el fallo", () => {

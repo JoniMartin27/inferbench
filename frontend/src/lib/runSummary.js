@@ -9,7 +9,7 @@ const measured = (v) => (number(v) > 0 ? v : null);
 // Lo que se guarda de la respuesta del modelo se corta aquí (core/benchmark.py).
 export const OUTPUT_LIMIT = 4000;
 
-function cleanResult(result, cloud) {
+export function cleanResult(result, cloud) {
   const ok = !result.error;
   // Con una sola pasada la desviación es 0 por definición, no porque no haya margen.
   const margin = (v) => (ok && result.n_samples > 1 ? number(v) : null);

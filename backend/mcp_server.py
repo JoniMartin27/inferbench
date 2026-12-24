@@ -206,7 +206,7 @@ def _build_server():
         """Empieza a servir un modelo de forma residente y ESPERA hasta que esté listo.
 
         Lanza /api/serve/load y hace polling de /api/serve/status cada ~2s hasta phase
-        'ready'/'error' o timeout (~300s). Devuelve el estado final (incluye endpoint
+        'ready'/'error' o ~300s; si aún carga, sigue con serve_status. Devuelve el estado final (incluye endpoint
         OpenAI y el quant elegido). InferBench elige el quant óptimo si `quant` es None.
         """
         await _post(
@@ -221,7 +221,11 @@ def _build_server():
             if last.get("phase") in ("ready", "error", "idle"):
                 return last
             await asyncio.sleep(2.0)
-        return {**last, "message": "Timed out waiting for the model to be ready (300s)."}
+        return {
+            **last,
+            "message": "The model is still loading after 300s. Call serve_status until its "
+            "phase is 'ready' or 'error'.",
+        }
 
     @mcp.tool()
     async def serve_status() -> dict[str, Any]:

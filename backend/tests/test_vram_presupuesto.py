@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import asyncio
 
+import httpx
 import pytest
 from core import benchmark, compat, hardware, native_runtime, optimizer
+from core.bench import engine_wait
 from core.models_catalog import get_model
 
 # La tarjeta del incidente: 8 GB en total, 5,7 GB realmente libres.
@@ -186,3 +188,62 @@ def test_causa_de_muerte_aguanta_un_log_ilegible(monkeypatch):
 
     monkeypatch.setattr(native_runtime, "logs", _revienta)
     assert benchmark._causa_de_muerte("llamacpp") == ""
+
+
+# --- un motor que contesta 503 está cargando: no se le corta a los 120 s ---------------
+
+
+def _servidor(monkeypatch, codigos, estado="running"):
+    """`/v1/models` contesta la lista de códigos y repite el último. Cada vuelta, 60 s."""
+    reloj = {"t": 0.0}
+    cola = list(codigos)
+
+    def responde(_peticion):
+        return httpx.Response(cola.pop(0) if len(cola) > 1 else cola[0])
+
+    async def pausa(_s, _cancelled):
+        reloj["t"] += 60.0
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        engine_wait.httpx,
+        "AsyncClient",
+        lambda **kw: real(transport=httpx.MockTransport(responde), **kw),
+    )
+    monkeypatch.setattr(engine_wait, "_pausa", pausa)
+    monkeypatch.setattr(engine_wait.time, "time", lambda: reloj["t"])
+    monkeypatch.setattr(native_runtime, "status", lambda _e: _Estado(estado))
+    return reloj
+
+
+def _espera(**kw):
+    asyncio.run(engine_wait.wait_engine_ready("http://motor", timeout=120.0, **kw))
+
+
+def test_un_modelo_que_tarda_en_cargar_no_se_corta(monkeypatch):
+    reloj = _servidor(monkeypatch, [503] * 5 + [200])
+    _espera(engine_id="llamacpp")
+    assert reloj["t"] == 300.0
+
+
+def test_la_carga_tiene_un_tope(monkeypatch):
+    reloj = _servidor(monkeypatch, [503])
+    with pytest.raises(RuntimeError, match="Engine not ready after 600.0s"):
+        _espera(engine_id="llamacpp")
+    assert reloj["t"] == engine_wait.MAX_CARGA_S
+
+
+@pytest.mark.parametrize(("codigo", "kw"), [(500, {"engine_id": "llamacpp"}), (503, {})])
+def test_solo_se_alarga_la_carga_de_un_motor_nativo(monkeypatch, codigo, kw):
+    reloj = _servidor(monkeypatch, [codigo])
+    with pytest.raises(RuntimeError, match="Engine not ready after 120.0s"):
+        _espera(**kw)
+    assert reloj["t"] == 120.0
+
+
+def test_si_muere_mientras_carga_se_dice_enseguida(monkeypatch):
+    reloj = _servidor(monkeypatch, [503], estado="exited")
+    monkeypatch.setattr(native_runtime, "logs", lambda _e, tail=200: "failed to load model")
+    with pytest.raises(RuntimeError, match="failed to load model"):
+        _espera(engine_id="llamacpp")
+    assert reloj["t"] == 0.0

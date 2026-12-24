@@ -12,6 +12,10 @@ import httpx
 
 from core import docker_mgr, native_runtime
 
+# Tope para un motor nativo que contesta 503: ha arrancado y está cargando el modelo. Con el
+# equipo ocupado tarda minutos, y cortarlo a los 120 s perdía la prueba.
+MAX_CARGA_S = 600.0
+
 # Fragmentos con los que llama-server explica por qué se ha muerto. Se buscan de abajo
 # arriba en su log porque el error de verdad suele ir seguido de ruido de limpieza.
 _PISTAS_FALLO = (
@@ -82,10 +86,13 @@ async def wait_engine_ready(
 
     `container` hace lo mismo con un motor Docker (id del motor).
 
+    Con `engine_id`, un 503 (el modelo se está cargando) alarga la espera a `MAX_CARGA_S`.
+
     Con `cancelled`, deja de esperar en cuanto se activa (lanza `CancelledError`): un
     contenedor puede tardar 10 minutos en estar listo y el botón de parar no puede esperar.
     """
-    deadline = time.time() + timeout
+    inicio = time.time()
+    deadline = inicio + timeout
     last_err = None
     ausente = 0  # la lista de contenedores va cacheada: una sola falta puede ser vieja
     async with httpx.AsyncClient(timeout=httpx.Timeout(5.0)) as client:
@@ -99,6 +106,9 @@ async def wait_engine_ready(
                 ):
                     return
                 last_err = f"HTTP {r.status_code}"
+                if engine_id is not None and r.status_code == 503 and timeout < MAX_CARGA_S:
+                    timeout = MAX_CARGA_S
+                    deadline = inicio + timeout
             except Exception as e:
                 last_err = str(e)
             if engine_id is not None:

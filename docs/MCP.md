@@ -229,7 +229,8 @@ de imagen reemplaza al de texto que hubiera. Ver [docs/IMAGE.md](IMAGE.md).
 ### El modelo tarda mucho en quedar `ready`
 
 `serve_model` cubre **descarga + arranque**. Un GGUF grande puede tardar (depende de tu red).
-La tool hace poll hasta ~300 s; si tu modelo es muy grande, sírvelo primero desde la app
+La tool hace poll hasta ~300 s y, si aún carga, lo dice: sigue con `serve_status`. Si tu modelo
+es muy grande, sírvelo primero desde la app
 (que muestra el progreso de descarga) y luego úsalo por MCP.
 
 ### El endpoint `/mcp` no responde por HTTP

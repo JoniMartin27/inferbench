@@ -303,13 +303,17 @@ def _active_ratio(model: Model) -> float:
     return model.active_b / model.params_b
 
 
+# VRAM que se reserva además de los pesos de un MoE repartido.
+MOE_MARGEN_GB = 1.2
+
+
 def moe_shared_gb(model: Model, model_size_gb: float) -> float:
     """VRAM que debe caber para un MoE con offload: shared+gating+atención.
 
     Estimación: ratio_active · model_size (0.4 porque dentro de active_b ~40% son
     params shared, el resto son experts activos) + margen fijo de 1.2 GB.
     """
-    return _active_ratio(model) * model_size_gb * 0.4 + 1.2
+    return _active_ratio(model) * model_size_gb * 0.4 + MOE_MARGEN_GB
 
 
 def moe_weights_vram_gb(
@@ -334,7 +338,7 @@ def moe_weights_vram_gb(
         expertos_gpu = min(en_gpu, max(0, n_layer - int(moe_offload)))
     activo = _active_ratio(model)
     por_capa = model_size_gb / n_layer
-    return por_capa * (activo * en_gpu + (1.0 - activo) * expertos_gpu) + 1.2
+    return por_capa * (activo * en_gpu + (1.0 - activo) * expertos_gpu) + MOE_MARGEN_GB
 
 
 def check_compat(

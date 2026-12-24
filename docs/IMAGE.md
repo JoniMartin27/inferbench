@@ -109,9 +109,9 @@ de imagen:
 |--------|------|----------|--------------------|-------|
 | **SD-Turbo** (`sd-turbo`) | single-file | 1 (safetensors) | ~2–4 GB | Default garantizado. Rápido, entra holgado. 512×512 nativo, 1–4 steps. |
 | **FLUX.1-schnell Q4** (`flux.1-schnell-q4`) | multi-archivo | 4 (diffusion + t5xxl + clip_l + vae) | ~7–8 GB al límite | Showcase. Calidad alta con pocos steps; en 8 GB va justo. |
-| **Z-Image Turbo** (`z-image-turbo`) | multi-archivo | 3 (diffusion + VAE + Qwen3 4B) · 6,7 GB | los pesos esperan en la RAM | 8 pasos, 1024×1024. |
+| **Z-Image Turbo** (`z-image-turbo`) | multi-archivo | 3 (diffusion + VAE + Qwen3 4B) · 6,7 GB | los pesos esperan en la RAM | 8 pasos. Medido en una RTX de 8 GB: 44 s por imagen de 1024×1024. |
 | **FLUX.2 klein 4B** (`flux.2-klein-4b`) | multi-archivo | 3 (diffusion + VAE + Qwen3 4B) · 5,3 GB | los pesos esperan en la RAM | El más ligero de los nuevos: 4 pasos. Medido en una RTX de 8 GB: 14 s por imagen de 1024×1024. |
-| **ERNIE-Image Turbo** (`ernie-image-turbo`) | multi-archivo | 3 (diffusion + VAE + Ministral 3 3B) · 7,5 GB | los pesos esperan en la RAM | 8 pasos. |
+| **ERNIE-Image Turbo** (`ernie-image-turbo`) | multi-archivo | 3 (diffusion + VAE + Ministral 3 3B) · 7,5 GB | los pesos esperan en la RAM | 8 pasos, con el planificador `simple` (con el de fábrica sale en blanco a 1024 px). Medido en una RTX de 8 GB: 30 s por imagen de 1024×1024. |
 
 En los tres últimos, el texto lo entiende un LLM pequeño (`llm` en el catálogo, `--llm` en
 sd.cpp). Cada fichero puede venir de un repo distinto: `organización/repo:ruta/fichero`.

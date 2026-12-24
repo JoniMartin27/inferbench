@@ -55,6 +55,8 @@ class ImageSpec(BaseModel):
     # Opciones de arranque del server sd.cpp (alivian VRAM en FLUX): se mapean a engine_opts.
     offload_to_cpu: bool = False
     diffusion_fa: bool = False
+    # Planificador de sd.cpp. MEDIDO: el suyo por defecto deja ERNIE-Image en blanco a 1024 px.
+    scheduler: str | None = None
 
     def as_defaults(self) -> dict[str, int | float]:
         """Parámetros de una petición de generación cuando el usuario no los fija."""

@@ -575,6 +575,8 @@ class ServeManager:
                     opts["offload_to_cpu"] = True
                 if spec.diffusion_fa:
                     opts["diffusion_fa"] = True
+                if spec.scheduler:
+                    opts["scheduler"] = spec.scheduler
 
             # 3. Arrancar el server sd.cpp con los args del engine.
             self.phase = "starting"

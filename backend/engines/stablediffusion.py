@@ -98,6 +98,8 @@ class StableDiffusionEngine(Engine):
             cmd += ["--offload-to-cpu"]
         if opts.get("diffusionFa") or opts.get("diffusion_fa"):
             cmd += ["--diffusion-fa"]
+        if scheduler := opts.get("scheduler"):
+            cmd += ["--scheduler", str(scheduler)]
 
         # CFG por defecto del pipeline (FLUX-schnell quiere cfg-scale 1.0); el valor por
         # petición lo manda el cliente en /sdapi/v1/txt2img.

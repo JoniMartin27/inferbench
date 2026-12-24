@@ -291,6 +291,19 @@ def test_stablediffusion_native_args_flux_multifile():
     assert "-m" not in args  # FLUX usa diffusion-model, no checkpoint único
 
 
+def test_el_planificador_del_modelo_llega_al_motor():
+    """Con el de fábrica, ERNIE-Image devuelve una imagen en blanco sin dar error."""
+    from core.models_catalog import get_model
+    from engines.base import StartRequest
+    from engines.registry import get_engine
+
+    assert get_model("ernie-image-turbo").image.scheduler == "simple"
+    eng = get_engine("stablediffusion")
+    args = eng.native_args(StartRequest(port=7861, engine_opts={"scheduler": "simple"}))
+    assert args[args.index("--scheduler") + 1] == "simple"
+    assert "--scheduler" not in eng.native_args(StartRequest(port=7861, engine_opts={}))
+
+
 def test_engine_ports_include_stablediffusion():
     assert serve_core.ENGINE_PORTS.get("stablediffusion") == 7861
     assert serve_core.engine_endpoint("stablediffusion") == "http://127.0.0.1:7861"

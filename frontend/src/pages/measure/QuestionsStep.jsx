@@ -3,7 +3,7 @@ import { ShieldCheck } from "lucide-react";
 import { useT } from "../../i18n/index.jsx";
 import { Difficulty } from "../../components/domain.jsx";
 import { canSee } from "../../lib/benchmarkConfig.js";
-import { DEFAULT_PROMPTS, PROMPTS, PROMPT_GROUPS, sortPrompts } from "../../lib/domain.js";
+import { DEFAULT_PROMPTS, EXPERT_PROMPTS, PROMPTS, PROMPT_GROUPS, sortPrompts } from "../../lib/domain.js";
 import { Button, Card, Checkbox, FieldGroup, Section } from "../../ui/index.js";
 
 const same = (a, b) => a.length === b.length && a.every((id) => b.includes(id));
@@ -11,10 +11,11 @@ const same = (a, b) => a.length === b.length && a.every((id) => b.includes(id));
 export function QuestionsStep({ measure }) {
   const t = useT();
   const { patch, resolved, model, form } = measure;
-  const chosen = resolved.prompts;
   // Sin modelo aún no se sabe: se deja elegir y, si no ve imágenes, se apartan al elegirlo.
   const sees = canSee(resolved, model) || (!model && !resolved.local && !form.customModel);
+  const chosen = sees ? form.prompts : resolved.prompts;
   const available = PROMPTS.filter((p) => sees || !p.vision).map((p) => p.id);
+  const exam = EXPERT_PROMPTS.filter((id) => available.includes(id));
   const set = (prompts) => patch({ prompts: sortPrompts(prompts) });
   const toggle = (id, on) => set(on ? [...form.prompts, id] : form.prompts.filter((p) => p !== id));
   const runsCode = PROMPTS.some((p) => p.runsCode && chosen.includes(p.id));
@@ -25,6 +26,9 @@ export function QuestionsStep({ measure }) {
         <Button size="sm" aria-pressed={same(chosen, DEFAULT_PROMPTS)} onClick={() => set(DEFAULT_PROMPTS)}>
           {t("measure.questions.recommended", { n: DEFAULT_PROMPTS.length })}
         </Button>
+        <Button size="sm" aria-pressed={same(chosen, exam)} onClick={() => set(exam)}>
+          {t("measure.questions.exam", { n: exam.length })}
+        </Button>
         <Button size="sm" aria-pressed={same(chosen, available)} onClick={() => set(available)}>
           {t("measure.questions.all", { n: available.length })}
         </Button>
@@ -32,6 +36,7 @@ export function QuestionsStep({ measure }) {
           {t("measure.questions.count", { n: chosen.length })}
         </span>
       </div>
+      <p className="max-w-prose text-sm text-muted">{t("measure.questions.examHelp")}</p>
       <Card className="flex flex-col divide-y divide-line !py-0">
         {PROMPT_GROUPS.map((group) => (
           // El <legend> se pinta sobre el borde de su fieldset: la línea la lleva este div.

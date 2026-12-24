@@ -1,13 +1,13 @@
 // Qué dice una prueba guardada: cifras limpias, medias y en qué falla. Puro, sin React.
-import { isCloud, sortPrompts } from "./domain.js";
+import { PROMPTS, PROMPT_GROUPS, isCloud, sortPrompts } from "./domain.js";
 import { average, parseRun } from "./runs.js";
 
 const number = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 // El backend guarda 0 cuando no pudo medir: enseñarlo parecería una medida.
 const measured = (v) => (number(v) > 0 ? v : null);
 
-// Lo que se guarda de la respuesta del modelo se corta aquí (core/benchmark.py).
-export const OUTPUT_LIMIT = 4000;
+// Lo que se guarda de la respuesta del modelo se corta aquí (OUTPUT_LIMIT en core/benchmark.py).
+export const OUTPUT_LIMIT = 12000;
 
 export function cleanResult(result, cloud) {
   const ok = !result.error;
@@ -96,9 +96,24 @@ export function scoreLevel(score) {
   return "low";
 }
 
-// Preguntas en las que falla, de peor a mejor.
-export const weakSpots = (items) =>
-  items.filter((i) => i.score != null && i.score < 50).sort((a, b) => a.score - b.score);
+// Preguntas en las que falla, de peor a mejor. Solo las peores: con el examen entero, la lista
+// completa no cabría en una frase, y está en la tabla.
+export const weakSpots = (items, limit = 5) =>
+  items
+    .filter((i) => i.score != null && i.score < 50)
+    .sort((a, b) => a.score - b.score)
+    .slice(0, limit);
+
+const GROUP_OF = new Map(PROMPTS.map((p) => [p.id, p.group]));
+
+// Acierto medio por tema. Una media general de 60 puede ser un modelo regular en todo o uno muy
+// bueno programando que se inventa datos, y no se usan para lo mismo.
+export function scoresByGroup(items) {
+  return PROMPT_GROUPS.map((group) => {
+    const own = items.filter((i) => i.score != null && GROUP_OF.get(i.prompt) === group);
+    return { group, n: own.length, score: average(own, "score") };
+  }).filter((g) => g.n > 0);
+}
 
 const FAILURES = [
   [/cancell?ed|cancelado/i, "cancelled"],

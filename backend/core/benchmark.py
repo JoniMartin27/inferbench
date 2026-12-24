@@ -69,6 +69,9 @@ from core.bench.prompts import (  # noqa: F401
 # motor) y se MIDEN N pasadas reales; las métricas reportadas son la mediana de esas N, con
 # su desviación estándar. Una sola muestra era ruido (sobre todo TTFT). Ajustable por env.
 MEASURE_ITERS = max(1, int(os.environ.get("INFERBENCH_BENCH_ITERS", "3")))
+# Caracteres de cada respuesta que se guardan (`runSummary.js` lo repite). Tiene que caber entera
+# la más larga: la respuesta final va en las últimas líneas, y `audit_scoring.py` re-puntúa esto.
+OUTPUT_LIMIT = 12000
 WARMUP_ENABLED = os.environ.get("INFERBENCH_BENCH_NO_WARMUP") not in ("1", "true", "True")
 
 
@@ -1591,7 +1594,7 @@ class BenchmarkRunner:
             quality=quality,
             cost=0.0,
             ctx_used=token_count,
-            raw_output=output[:4000],
+            raw_output=output[:OUTPUT_LIMIT],
             error=error,
             prefill_tps=round(prefill_tps, 2),
             tps_std=round(tps_std, 2),

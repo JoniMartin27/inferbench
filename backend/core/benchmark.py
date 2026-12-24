@@ -265,9 +265,7 @@ class BenchmarkRequest(BaseModel):
     def _quita_muestreo_por_defecto(self):
         """Aquí, y no al enviar, para que el Historial guarde lo que se mandó de verdad."""
         if self.engine in FIXED_SAMPLING:
-            self.sampling = {
-                k: v for k, v in self.sampling.items() if DEFAULT_SAMPLING.get(k) != v
-            }
+            self.sampling = {k: v for k, v in self.sampling.items() if DEFAULT_SAMPLING.get(k) != v}
         return self
 
 

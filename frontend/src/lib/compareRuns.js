@@ -52,26 +52,33 @@ export function fairStats(summaries, excluded = []) {
   return { shared, scored, stats, silent: summaries.filter((s) => !s.answered).map((s) => s.id) };
 }
 
+// Una prueba antigua no guardó el margen: no se inventa uno.
+const allowedGap = ({ margin, threshold }, a, b) => threshold ?? (a[margin] ?? 0) + (b[margin] ?? 0);
+
+// ¿`a` es mejor que `b` por más de lo que se mueve la propia medida? Es el único criterio de
+// «diferencia clara» de la app: Medir y Comparar enseñan las mismas pruebas seguidas.
+export function clearlyBetter(metric, a, b) {
+  const gap = METRICS[metric].better === "high" ? a[metric] - b[metric] : b[metric] - a[metric];
+  return gap > allowedGap(METRICS[metric], a, b);
+}
+
 /*
   Quién gana en una medida. `tied`: las que quedan a una distancia que no supera el margen de
   la propia medida, así que no se puede decir que sean peores.
   null si hay menos de dos pruebas con esa cifra.
 */
 export function winner(metric, stats) {
-  const { better, margin, threshold } = METRICS[metric];
+  const { better } = METRICS[metric];
   const rows = Object.entries(stats)
     .filter(([, s]) => s[metric] != null)
     .sort(([, a], [, b]) => (better === "high" ? b[metric] - a[metric] : a[metric] - b[metric]));
   if (rows.length < 2) return null;
   const [bestId, best] = rows[0];
-  const gap = ([, s]) => Math.abs(s[metric] - best[metric]);
-  // Una prueba antigua no guardó el margen: no se inventa uno.
-  const allowed = ([, s]) => threshold ?? (best[margin] ?? 0) + (s[margin] ?? 0);
   const others = rows.slice(1);
   return {
     id: bestId,
     value: best[metric],
-    tied: others.filter((r) => gap(r) <= allowed(r)).map(([id]) => id),
+    tied: others.filter(([, s]) => !clearlyBetter(metric, best, s)).map(([id]) => id),
     last: { id: rows.at(-1)[0], value: rows.at(-1)[1][metric] },
     count: rows.length,
   };

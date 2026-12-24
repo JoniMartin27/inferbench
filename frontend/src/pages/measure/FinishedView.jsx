@@ -62,17 +62,17 @@ function SpeedSentence({ summary }) {
 function BestSentence({ verdict }) {
   const { t, lang } = useI18n();
   const { best, other, reason, prompts } = verdict;
-  const faster = Math.abs(best.tps / other.tps - 1) * 100;
+  const faster = Math.abs(best.speed / other.speed - 1) * 100;
   return (
     <>
       {t(`measure.best.${reason}`, {
         best: best.quant,
         other: other.quant,
-        score: formatNumber(best.quality, lang),
-        otherScore: formatNumber(other.quality, lang),
-        speed: formatSpeed(best.tps, lang),
-        otherSpeed: formatSpeed(other.tps, lang),
-        faster: formatNumber(faster, lang),
+        score: formatNumber(best.score, lang),
+        otherScore: formatNumber(other.score, lang),
+        speed: formatSpeed(best.speed, lang),
+        otherSpeed: formatSpeed(other.speed, lang),
+        faster: formatNumber(faster, lang, faster < 10 ? 1 : 0),
       })}{" "}
       {prompts < 5 && <span className="text-muted">{t("measure.best.fewQuestions", { n: prompts })}</span>}
     </>

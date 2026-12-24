@@ -1,7 +1,9 @@
 // Lo que «En curso» cuenta de una prueba: en qué paso va, cómo va cada versión y qué conclusión
 // sale al terminar. Puro, para probarlo con `node --test`.
+import { clearlyBetter, fairStats, winner } from "./compareRuns.js";
 import { ENGINES, isCloud, quantBits } from "./domain.js";
 import { STEPS } from "./liveRun.js";
+import { cleanResult } from "./runSummary.js";
 import { average, goodResults } from "./runs.js";
 
 // --- Pasos ----------------------------------------------------------------------------------
@@ -79,50 +81,47 @@ export function versionRows({ queue, runs, current, results, failures, substitut
 }
 
 const SAME_SCORE = 3; // puntos: menos que eso no distingue dos versiones
-const SAME_SPEED = 1.05;
 
 /*
-  Qué versión compensa: la más rápida de las que aciertan prácticamente lo mismo que la mejor.
-  Solo se comparan las preguntas que han contestado todas.
-  → null si no hay dos versiones comparables, o { best, other, reason }:
-    winsBoth     acierta más (o igual) y va más deprisa que el resto
+  Qué versión compensa: la más ligera de las que aciertan prácticamente lo mismo que la mejor,
+  salvo que otra de ellas vaya claramente más deprisa. Las medias y qué es «claramente» salen de
+  lib/compareRuns.js: la comparación completa enseña después las mismas cifras.
+  → null si no hay dos versiones comparables, o { best, other, reason, prompts }:
+    winsBoth     acierta tanto o más que `other` y va más deprisa
     fasterSame   acierta casi lo mismo que `other` y va más deprisa
     worthSlower  `other` va más deprisa, pero acierta bastante menos
-    betterScore  acierta más que `other` a la misma velocidad
-    tie          sin diferencias apreciables; se elige la que menos ocupa
+    betterScore  acierta más que `other`, sin diferencia clara de velocidad
+    tie          sin diferencia clara con `other` en nada; se elige la que menos ocupa
 */
 export function bestVersion(rows) {
   const valid = rows.filter((r) => r.state === "done" && !r.measured && r.answered > 0);
   if (valid.length < 2) return null;
-  const shared = valid
-    .map((r) => new Set(goodResults(r.results).map((x) => x.prompt_id)))
-    .reduce((a, b) => new Set([...a].filter((id) => b.has(id))));
-  if (!shared.size) return null;
-  const scored = valid.map((r) => {
-    const { tps, quality } = summarize(r.results.filter((x) => shared.has(x.prompt_id)));
-    return { quant: r.quant, run_id: r.run_id, tps, quality };
-  });
-  if (scored.some((r) => r.tps == null || r.quality == null)) return null;
+  const { shared, stats } = fairStats(
+    valid.map((r) => ({ id: r.run_id, answered: r.answered, items: r.results.map((x) => cleanResult(x, false)) })),
+  );
+  const scored = valid.map((r) => ({ quant: r.quant, run_id: r.run_id, ...stats[r.run_id] }));
+  if (scored.some((r) => r.speed == null || r.score == null)) return null;
 
-  const top = Math.max(...scored.map((r) => r.quality));
-  const near = scored.filter((r) => r.quality >= top - SAME_SCORE);
-  const fastest = Math.max(...near.map((r) => r.tps));
-  // Entre las que van igual de rápido, la que menos ocupa.
-  const [best] = near
-    .filter((r) => r.tps * SAME_SPEED >= fastest)
+  const lead = winner("speed", stats);
+  const leaders = [lead.id, ...lead.tied];
+  // Con tres versiones, una muy irregular puede empatar con todas. La comparación diría que no hay
+  // diferencia clara, así que aquí tampoco se llama más lenta a una de las que van en cabeza.
+  const faster = (a, b) => clearlyBetter("speed", a, b) && !leaders.includes(b.run_id);
+  const finest = (list) => list.reduce((a, b) => (b.score > a.score ? b : a));
+
+  const top = finest(scored).score;
+  const near = scored.filter((r) => r.score >= top - SAME_SCORE);
+  const [best, ...ties] = near
+    .filter((r) => !near.some((o) => faster(o, r)))
     .sort((a, b) => (quantBits(a.quant) ?? 0) - (quantBits(b.quant) ?? 0));
-  const others = scored.filter((r) => r !== best);
-  const quickest = others.reduce((a, b) => (b.tps > a.tps ? b : a));
-  const finest = others.reduce((a, b) => (b.quality > a.quality ? b : a));
+  const verdict = (reason, other) => ({ best, other, reason, prompts: shared.length });
 
-  const base = { best, prompts: shared.size };
-  if (quickest.tps > best.tps * SAME_SPEED) return { ...base, other: quickest, reason: "worthSlower" };
-  const faster = best.tps > finest.tps * SAME_SPEED;
-  const sharper = best.quality > finest.quality + SAME_SCORE;
-  if (faster && best.quality >= finest.quality) return { ...base, other: finest, reason: "winsBoth" };
-  if (faster) return { ...base, other: finest, reason: "fasterSame" };
-  if (sharper) return { ...base, other: finest, reason: "betterScore" };
-  return { ...base, other: finest, reason: "tie" };
+  if (!leaders.includes(best.run_id)) return verdict("worthSlower", scored.find((r) => r.run_id === lead.id));
+  const other = finest(scored.filter((r) => r !== best));
+  if (faster(best, other)) return verdict(best.score >= other.score ? "winsBoth" : "fasterSame", other);
+  if (best.score > other.score + SAME_SCORE) return verdict("betterScore", other);
+  // Entre las empatadas, que ocupan lo mismo o más: otra podría ser más ligera y más lenta.
+  return verdict("tie", finest(ties));
 }
 
 // --- Fallos ---------------------------------------------------------------------------------

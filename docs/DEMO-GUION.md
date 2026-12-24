@@ -122,9 +122,10 @@ la app instalada. Por eso la última escena no llega a enseñarla.
 | 5 · Cargar, conversar y conectar | 41,3 – 58,9 |
 
 Medido durante la grabación: `Q6_K`, 180 tok/s y 87/100; `Q4_K_M`, 205 tok/s y 70/100. **La CPU estaba
-al 100 % por otros programas**, así que las velocidades son bajas para este equipo y la app no ve
-diferencia clara de velocidad: la conclusión llama más rápida a `Q4_K_M` y la comparación dice que la
-diferencia es menor que el margen. Con el equipo libre merece la pena repetirla.
+al 100 % por otros programas**, así que las velocidades son bajas para este equipo y la diferencia
+entre las dos versiones es menor que el margen. La toma es anterior a que la conclusión tuviera en
+cuenta ese margen: en ella llama más rápida a `Q4_K_M`, y hoy la app diría que no hay diferencia clara.
+La versión recomendada es la misma. Con el equipo libre merece la pena repetirla.
 
 ## Comprobar el resultado
 

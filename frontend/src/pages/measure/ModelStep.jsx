@@ -7,6 +7,7 @@ import { ModelUses, Verdict } from "../../components/domain.jsx";
 import { ENGINES } from "../../lib/domain.js";
 import { formatGb, formatParams } from "../../lib/format.js";
 import { pickModel } from "../../lib/measureForm.js";
+import { gpuMemory } from "../../lib/modelGuide.js";
 import { useHardware } from "../../state/queries.js";
 import { Button, Callout, Card, Field, Loading, Meta, PasswordInput, Section, TextInput } from "../../ui/index.js";
 
@@ -26,7 +27,7 @@ function LocalFile({ measure }) {
       {file.size_gb != null && (
         <p className="mt-3 text-muted">
           {hardware?.primary_vram_gb
-            ? t("measure.model.sizeVsGpu", { size: formatGb(file.size_gb, lang), vram: formatGb(hardware.primary_vram_gb, lang) })
+            ? t("measure.model.sizeVsGpu", { size: formatGb(file.size_gb, lang), vram: formatGb(gpuMemory(hardware), lang) })
             : t("measure.model.size", { size: formatGb(file.size_gb, lang) })}
         </p>
       )}

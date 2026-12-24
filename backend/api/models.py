@@ -135,7 +135,7 @@ async def compat_all(
         raise HTTPException(404, f"Unknown engine: {engine}") from e
 
     hw_info = detect_hardware()
-    hw = compat.HardwareSnapshot.from_hardware(hw_info)
+    hw = compat.HardwareSnapshot.from_hardware(hw_info, engine)
     opts = compat.EngineOpts(
         quant=quant, kv_cache=kv_cache, context_len=context_len, moe_offload=moe_offload
     )

@@ -4,14 +4,15 @@ import { ModelUses, Verdict } from "../../components/domain.jsx";
 import { useI18n } from "../../i18n/index.jsx";
 import { DEFAULT_COMPAT, VERDICTS, modelUses, verdictOf, verdictRank } from "../../lib/domain.js";
 import { formatGb, formatNumber, formatParams } from "../../lib/format.js";
-import { alternativesTo, totalMemory } from "../../lib/modelGuide.js";
+import { alternativesTo, gpuCount, gpuMemory, totalMemory } from "../../lib/modelGuide.js";
 import { useHardware } from "../../state/queries.js";
 import { Card, Meta, QueryState, Section, Term, cx } from "../../ui/index.js";
 
 // Lo que pide el modelo frente a la memoria de la gráfica. El dibujo repite lo que dice el texto.
 function MemoryNeed({ need, hardware }) {
   const { t, lang } = useI18n();
-  const total = hardware.primary_vram_gb;
+  const total = gpuMemory(hardware);
+  const count = gpuCount(hardware);
   const vram = hardware.usable_vram_gb ?? total; // sin lo que se queda la pantalla
   if (!total) return <p>{t("models.verdict.noGpu", { need: formatGb(need, lang), ram: formatGb(hardware.ram_gb, lang) })}</p>;
   const scale = Math.max(need, vram) * 1.05;
@@ -27,7 +28,12 @@ function MemoryNeed({ need, hardware }) {
       </div>
       <p>
         {t("models.verdict.needs", { need: formatGb(need, lang) })}{" "}
-        {t(vram < total ? "models.verdict.hasUsable" : "models.verdict.has", { vram: formatGb(total, lang), usable: formatGb(vram, lang) })}.
+        {t(`models.verdict.${count > 1 ? "hasMany" : vram < total ? "hasUsable" : "has"}`, {
+          count,
+          vram: formatGb(total, lang),
+          usable: formatGb(vram, lang),
+        })}
+        .
       </p>
     </div>
   );

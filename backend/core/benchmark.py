@@ -1205,7 +1205,7 @@ class BenchmarkRunner:
             )
             ctx, ngl, ngl_mode, moe = plan.ctx, plan.ngl, plan.ngl_mode, plan.moe_offload
             presupuesto = plan.vram_budget_gb
-            if presupuesto and presupuesto < self.hw.primary_vram_gb - 0.5:
+            if presupuesto and presupuesto < self.hw.total_vram_gb - 0.5:
                 # El usuario tiene que saber POR QUÉ su plan es más pequeño de lo que la
                 # tarjeta promete: si no, parece que inferbench infrautiliza su GPU.
                 await self.emit(
@@ -1214,7 +1214,7 @@ class BenchmarkRunner:
                         "level": "warn",
                         "text": (
                             f"Planning with {presupuesto:.1f} GB of the "
-                            f"{self.hw.primary_vram_gb:.1f} GB on this GPU: other apps (the "
+                            f"{self.hw.total_vram_gb:.1f} GB on this GPU: other apps (the "
                             f"desktop) are using the rest. Context and GPU layers are sized to "
                             f"what is actually free. Close them, or set "
                             f"INFERBENCH_NATIVE_VRAM_MARGIN_GB, to use more."

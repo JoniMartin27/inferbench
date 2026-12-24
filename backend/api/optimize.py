@@ -107,7 +107,7 @@ async def optimize(req: OptimizeRequest) -> OptimizeResponse:
     floor = QUALITY_FLOOR.get(req.engine) if req.quality_floor else None
     cfg = get_optimal_config(req.engine, req.model_id, quant_floor=floor)
     model = get_model(req.model_id)
-    snap = _compat.HardwareSnapshot.from_hardware(detect_hardware())
+    snap = _compat.HardwareSnapshot.from_hardware(detect_hardware(), req.engine)
     techniques = benefits_summary(cfg, model, snap) if model else []
     return OptimizeResponse(config=cfg, techniques=techniques)
 
@@ -255,7 +255,7 @@ async def quants_for_model(
     if eng.meta.type == "api":
         return [QuantOption(quant="none", status="api", size_gb=0.0)]
 
-    snap = _compat.HardwareSnapshot.from_hardware(detect_hardware())
+    snap = _compat.HardwareSnapshot.from_hardware(detect_hardware(), engine)
 
     # 1ª pasada: compatibilidad de hardware (VRAM / RAM)
     rows: list[QuantOption] = []

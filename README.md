@@ -83,7 +83,7 @@ Coge el instalador para tu sistema desde la [**página de Releases**](https://gi
 - **Auto-bootstrap end-to-end**: 1 click → binario + modelo + arranque + benchmark + cleanup
 - **Modo nativo (sin Docker)** para llama.cpp: descarga release pre-compilada de GitHub (auto-detecta CUDA, descarga también las DLLs del runtime)
 - **Modo Docker** disponible para cualquier motor que lo requiera
-- **Detección automática de hardware**: CPU, RAM, GPU (NVIDIA via NVML, AMD via rocm-smi, Apple Silicon via system_profiler). Cacheada para que el listado de compatibilidad sea instantáneo (~4 ms para todo el catálogo)
+- **Detección automática de hardware**: CPU, RAM, GPU (NVIDIA, AMD, Intel Arc y Apple Silicon, sin instalar nada más), y varias gráficas a la vez: llama.cpp y Ollama reparten el modelo entre todas. Cacheada para que el listado de compatibilidad sea instantáneo (~4 ms para todo el catálogo)
 - **Catálogo de 214 modelos** con auto-descarga GGUF desde HF, todos verificados contra HuggingFace (incluye visión, código, reasoning, MoE y difusión de imagen). Ver [Catálogo](#catálogo-de-modelos-con-auto-descarga)
 - **Todo Hugging Face**: busca, mide y usa cualquier modelo publicado en GGUF, de 100 millones a más de un billón de parámetros, aunque no esté en el catálogo. La ficha lee sus datos reales (versiones, tamaños, contexto) y dice si funciona en tu equipo
 - **Escaneo de GGUFs locales**: detecta modelos de LM Studio, Ollama, HF cache, etc., con cuenta de parámetros real leída de la metadata GGUF (independiente del quant)
@@ -239,7 +239,7 @@ en **[docs/IMAGE.md](docs/IMAGE.md)**.
 | Frontend | React 18 + Vite 8 + TailwindCSS + Radix UI + TanStack Query + React Router |
 | Backend | FastAPI (Python 3.11) + uvicorn + sse-starlette |
 | Persistencia | SQLite vía SQLModel |
-| GPU detection | psutil + pynvml + system_profiler / rocm-smi |
+| GPU detection | psutil + pynvml + driver de Windows / sysfs + system_profiler |
 | Containers | Docker SDK for Python |
 | Native runtime | subprocess.Popen + binarios oficiales de GitHub |
 | Empaquetado | electron-builder + PyInstaller |
@@ -319,7 +319,7 @@ Muchos modelos actuales razonan antes de contestar. En las pruebas con llama.cpp
 - **Python 3.11+**: https://www.python.org/
 - **uv**: `curl -LsSf https://astral.sh/uv/install.sh | sh`
 - *(Opcional)* Docker Desktop si vas a usar motores Docker
-- *(Opcional)* Driver NVIDIA si quieres acceleración GPU (la app detecta y descarga la build CUDA)
+- *(Opcional)* El driver de tu gráfica, si quieres aceleración: la app la detecta y descarga la versión de llama.cpp que la aprovecha (CUDA para NVIDIA, Vulkan para AMD e Intel, Metal en Mac)
 
 ### Arrancar en dev
 

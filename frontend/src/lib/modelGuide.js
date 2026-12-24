@@ -202,6 +202,10 @@ export function alternativesTo(model, rows, limit = 3) {
     .slice(0, limit);
 }
 
+// Memoria de las gráficas que trabajan juntas en un modelo, y cuántas son.
+export const gpuMemory = (hardware) => hardware.total_vram_gb ?? hardware.primary_vram_gb;
+export const gpuCount = ({ gpus = [] }) => gpus.filter((g) => g.vendor === gpus[0].vendor).length;
+
 export const totalMemory = (hardware) => (hardware ? (hardware.usable_vram_gb ?? hardware.primary_vram_gb) + hardware.ram_gb : null);
 
 // Licencias que el propio nombre dice que excluyen el uso comercial.

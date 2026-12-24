@@ -20,7 +20,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from .hardware import HardwareInfo
+from .hardware import SINGLE_GPU_ENGINES, HardwareInfo
 from .models_catalog import Model
 
 # VRAM que gasta el motor aparte de pesos y KV (contexto, buffers de cómputo).
@@ -231,13 +231,19 @@ class HardwareSnapshot(BaseModel):
     unified: bool = False
 
     @classmethod
-    def from_hardware(cls, hw: HardwareInfo, *, reserve_display: bool = True) -> HardwareSnapshot:
+    def from_hardware(
+        cls, hw: HardwareInfo, engine: str | None = None, *, reserve_display: bool = True
+    ) -> HardwareSnapshot:
         """Forma recomendada de crearlo: conserva si la memoria es unificada.
 
-        Cuenta con `usable_vram_gb`. `reserve_display=False` (la tarjeta entera) es solo para
-        planificar un arranque, que ya se acota a la VRAM libre medida.
+        Cuenta con lo utilizable de todas las gráficas, o de una si `engine` no reparte el modelo.
+        `reserve_display=False` (la memoria entera) es solo para planificar un arranque, que ya se
+        acota a la VRAM libre medida.
         """
-        vram = hw.usable_vram_gb if reserve_display else hw.primary_vram_gb
+        if engine in SINGLE_GPU_ENGINES:
+            vram = hw.usable_primary_gb if reserve_display else hw.primary_vram_gb
+        else:
+            vram = hw.usable_vram_gb if reserve_display else hw.total_vram_gb
         return cls(vram_gb=vram, ram_gb=hw.ram_gb, unified=hw.unified_memory)
 
     def capacity_gb(self, ram_fraction: float) -> float:

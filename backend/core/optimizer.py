@@ -13,8 +13,9 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from . import compat
+from . import binary_manager, compat
 from .hardware import (
+    NATIVE_MARGIN_GB,
     HardwareInfo,
     detect_hardware,
     gpu_memory_gb,
@@ -166,7 +167,7 @@ def get_optimal_config(
         )
 
     hw = hw or detect_hardware()
-    snap = compat.HardwareSnapshot.from_hardware(hw)
+    snap = compat.HardwareSnapshot.from_hardware(hw, engine_id)
     if quants is None:
         quants = quants_above_floor(engine_id, quant_floor, model)
     kv_pref = ENGINE_KV_PREFERENCE.get(engine_id, ["f16"])
@@ -747,6 +748,24 @@ class LaunchPlan(BaseModel):
     vram_budget_gb: float | None = None  # None = sin medida de VRAM libre
 
 
+def _libre_sin_nvidia(hw: HardwareInfo) -> float | None:
+    """VRAM libre de las AMD o Intel, que solo sabe decir el propio motor. None si no aplica."""
+    if not hw.gpus or hw.unified_memory or hw.gpus[0].vendor == "nvidia":
+        return None
+    vistas = binary_manager.llamacpp_devices()
+    if vistas is None:
+        return hw.usable_vram_gb
+    libre = 0.0
+    for gpu in hw.gpus:
+        # La integrada también sale en la lista, con la RAM por memoria: se busca cada tarjeta
+        # por su tamaño. La que el motor no ve (falta su driver) no cuenta.
+        suya = min(vistas, key=lambda v: abs(v[0] - gpu.vram_gb), default=None)
+        if suya and abs(suya[0] - gpu.vram_gb) <= gpu.vram_gb * 0.15:
+            vistas.remove(suya)
+            libre += max(0.0, suya[1] - NATIVE_MARGIN_GB)
+    return round(libre, 2) or 0.01
+
+
 def plan_launch(
     model: Model,
     hw: HardwareInfo,
@@ -774,8 +793,8 @@ def plan_launch(
     if not libre:
         # 0 quiere decir dos cosas: «no se puede medir» o «no queda nada». En la segunda no
         # se puede planificar con la VRAM total.
-        libre = 0.01 if gpu_memory_gb()[1] > 0 else None
-    elif extra_gb:
+        libre = 0.01 if gpu_memory_gb()[1] > 0 else _libre_sin_nvidia(hw)
+    if libre and extra_gb:
         libre = max(0.01, libre - extra_gb)
     moe = _estimate_moe_offload(
         model, snap, quant, vram_budget_gb=libre, context_len=0 if kv_in_ram else ctx

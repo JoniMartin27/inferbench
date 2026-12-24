@@ -343,6 +343,11 @@ def gpu_display_reserve_gb(total_gb: float) -> float:
     return round(max(2.0, total_gb * 0.25), 1)
 
 
+def ram_libre_gb() -> float:
+    """RAM que se puede ocupar AHORA sin mandar otros programas al disco."""
+    return psutil.virtual_memory().available / (1024**3)
+
+
 def native_vram_budget_gb() -> float:
     """VRAM que un motor NATIVO (llama.cpp) puede ocupar AHORA MISMO sin reventar.
 

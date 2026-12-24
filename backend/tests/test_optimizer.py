@@ -222,3 +222,49 @@ def test_el_tope_no_agranda_la_ventana_del_modelo():
     m = get_model("mistral-nemo-12b").model_copy(update={"max_ctx": 4096})
     snap = compat.HardwareSnapshot(vram_gb=6.0, ram_gb=32.0)
     assert optimizer.plan_llamacpp_run(m, snap, quant="Q4_K_M")[0] == 4096
+
+
+# ---- Contexto automático con otro programa ocupando la gráfica y la RAM ----
+
+
+def _plan_ocupado(monkeypatch, *, vram, ram, model_id="yi-coder-9b", quant="Q4_K_M", **kw):
+    monkeypatch.setattr(optimizer, "native_vram_budget_gb", lambda: vram)
+    monkeypatch.setattr(optimizer, "ram_libre_gb", lambda: ram)
+    comun = dict(quant=quant, kv_k="q8_0", kv_v="q8_0") | kw
+    return optimizer.plan_launch(get_model(model_id), _hw(8.0, 32.0), **comun)
+
+
+def _ram_gb(plan, model_id="yi-coder-9b", quant="Q4_K_M"):
+    m = get_model(model_id)
+    kv = plan.ctx * compat.get_kv_per_token_gb(m, "q8_0")
+    return (compat.get_model_size_gb(m, quant) + kv) * (1 - min(plan.ngl, m.n_layer) / m.n_layer)
+
+
+@pytest.mark.parametrize("ram", [10.0, 11.0, 14.0])
+def test_con_la_grafica_ocupada_el_plan_cabe_en_la_ram_libre(monkeypatch, ram):
+    # El caso visto: 131072 tokens, 11 GB para la RAM con unos 11 libres.
+    plan = _plan_ocupado(monkeypatch, vram=1.4, ram=ram)
+    assert plan.ngl == 0
+    assert _TOPE < plan.ctx < 131072
+    assert ram * 0.6 < _ram_gb(plan) <= ram * 0.7
+
+
+def test_sin_ram_libre_queda_el_contexto_del_prompt_largo(monkeypatch):
+    assert _plan_ocupado(monkeypatch, vram=1.4, ram=2.0).ctx == _TOPE
+    en_ram = _plan_ocupado(monkeypatch, vram=7.0, ram=0.4, kv_in_ram=True)
+    assert (en_ram.ctx, en_ram.ngl) == (_TOPE, 999)
+
+
+def test_la_ram_libre_no_toca_lo_que_no_va_a_la_ram(monkeypatch):
+    justo = _plan_ocupado(monkeypatch, vram=7.0, ram=2.0)
+    assert justo == _plan_ocupado(monkeypatch, vram=7.0, ram=64.0)
+    assert justo.ngl == 999 and justo.ctx > _TOPE
+    assert _plan_ocupado(monkeypatch, vram=1.4, ram=2.0, ctx=65536).ctx == 65536
+
+
+def test_un_moe_tampoco_llena_la_ram_libre(monkeypatch):
+    moe = dict(vram=1.0, model_id="qwen3-30b-a3b")
+    holgado = _plan_ocupado(monkeypatch, ram=64.0, **moe)
+    justo = _plan_ocupado(monkeypatch, ram=6.0, **moe)
+    assert holgado.ctx > _TOPE
+    assert justo.ctx == _TOPE and justo.ngl >= holgado.ngl

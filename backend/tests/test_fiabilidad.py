@@ -22,9 +22,10 @@ from sqlalchemy import text
 import api.benchmark as bench_api
 import core.benchmark as bm
 import db
-from core import native_runtime, serve
+from core import native_runtime, optimizer, serve
 from core.bench import code_exec
 from core.benchmark import BenchmarkRequest, BenchmarkRunner, _quality_code
+from core.hardware import GPUInfo, detect_hardware
 from main import app
 
 client = TestClient(app)
@@ -325,6 +326,29 @@ def test_otra_configuracion_reinicia_el_motor(motor_falso, tmp_path, otra):
     _arrancar(tmp_path / "a.gguf", {"contextLen": 2048})
     _arrancar(tmp_path / "a.gguf", otra)
     assert len(motor_falso.arranques) == 2
+
+
+@pytest.mark.parametrize(
+    ("libre", "pedido", "fijada"),
+    [(7.0, {}, True), (0.5, {}, False), (0.5, {"mlock": True, "noMmap": True}, True)],
+)
+def test_solo_se_fija_la_memoria_si_el_modelo_va_entero_a_la_grafica(
+    motor_falso, monkeypatch, tmp_path, libre, pedido, fijada
+):
+    # Con la gráfica ocupada, fijar el modelo en la RAM ahogaba al equipo.
+    monkeypatch.setattr(optimizer, "native_vram_budget_gb", lambda: libre)
+    monkeypatch.setattr(native_runtime, "_help_text", lambda _exe: "--mlock --no-mmap")
+    hw = detect_hardware().model_copy(
+        update={
+            "ram_gb": 32.0,
+            "primary_vram_gb": 8.0,
+            "gpus": [GPUInfo(vendor="nvidia", name="RTX 3070", vram_gb=8.0)],
+        }
+    )
+    monkeypatch.setattr(bm, "detect_hardware", lambda: hw)
+    r = _arrancar(tmp_path / "a.gguf", pedido)
+    assert (r.resolved_opts["mlock"], r.resolved_opts["noMmap"]) == (fijada, fijada)
+    assert ("--mlock" in motor_falso.arranques[0]) == fijada
 
 
 def test_dos_gguf_locales_con_el_mismo_id_no_se_confunden(motor_falso, tmp_path):

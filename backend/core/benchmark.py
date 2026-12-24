@@ -1171,8 +1171,11 @@ class BenchmarkRunner:
                 bool(req_opts.get("flashAttn", optimal.flags.get("flashAttn", True)))
                 or kv_quantized
             )
-            mlock = bool(req_opts.get("mlock", optimal.flags.get("mlock", False)))
-            no_mmap = bool(req_opts.get("noMmap", optimal.flags.get("noMmap", False)))
+            # Las del optimizer valen para el modelo entero en la gráfica. Si parte va a la RAM
+            # (otro programa ocupa la tarjeta), fijarla ahí ahoga al equipo.
+            entero = ngl_mode == "all"
+            mlock = bool(req_opts.get("mlock", entero and optimal.flags.get("mlock", False)))
+            no_mmap = bool(req_opts.get("noMmap", entero and optimal.flags.get("noMmap", False)))
             cache_reuse = req_opts.get("cacheReuse", optimal.flags.get("cacheReuse"))
             n_threads = int(req_opts.get("threads", max(2, psutil.cpu_count(logical=False) or 4)))
             batch = int(req_opts.get("batchSize", 2048))

@@ -14,7 +14,13 @@ from typing import Any
 from pydantic import BaseModel
 
 from . import compat
-from .hardware import HardwareInfo, detect_hardware, gpu_memory_gb, native_vram_budget_gb
+from .hardware import (
+    HardwareInfo,
+    detect_hardware,
+    gpu_memory_gb,
+    native_vram_budget_gb,
+    ram_libre_gb,
+)
 from .models_catalog import Model, get_model, load_models
 
 # Cuantizaciones por motor (de mayor a menor calidad)
@@ -514,6 +520,39 @@ def _acotar_contexto_denso(
     return tope if con_tope > sin_tope else ctx
 
 
+def _acotar_contexto_a_la_ram(
+    model: Model,
+    quant: str,
+    kv_per_tok_gb: float,
+    ctx: int,
+    ngl: int,
+    *,
+    moe_offload: int | None,
+    kv_in_ram: bool,
+    ram_libre: float,
+) -> int:
+    """`ctx` automático con el que la parte que va a la RAM cabe en la que hay libre.
+
+    El contexto se calcula con la RAM total. MEDIDO: un juego ocupaba la gráfica, así que
+    yi-coder-9b Q4_K_M iba entero a la RAM con 131072 tokens (11 GB, con unos 11 libres) y el
+    motor no llegó a cargar. No baja de `DENSE_PARTIAL_CONTEXT`: es lo que necesita el
+    prompt de contexto largo.
+    """
+    n_layer = model.n_layer or 32
+    en_gpu = min(ngl, n_layer)
+    kv_fuera = 1.0 if kv_in_ram else 1.0 - en_gpu / n_layer
+    if ctx <= DENSE_PARTIAL_CONTEXT or kv_fuera <= 0 or kv_per_tok_gb <= 0:
+        return ctx
+    pesos = compat.get_model_size_gb(model, quant)
+    if model.is_moe and moe_offload:
+        pesos_fuera = pesos - compat.moe_weights_vram_gb(model, pesos, moe_offload, en_gpu)
+    else:
+        pesos_fuera = pesos * (1.0 - en_gpu / n_layer)
+    para_kv = max(0.0, ram_libre * 0.7 - pesos_fuera)
+    cabe = int(para_kv / (kv_per_tok_gb * kv_fuera)) // 1024 * 1024
+    return max(DENSE_PARTIAL_CONTEXT, min(ctx, cabe))
+
+
 def compute_optimal_ngl(
     model: Model,
     hw: compat.HardwareSnapshot,
@@ -730,6 +769,19 @@ def plan_launch(
         n_ctx, ngl, modo = ngl_for_context(model, snap, ctx=ctx, **comun)
     else:
         n_ctx, ngl, modo = plan_llamacpp_run(model, snap, **comun)
+        if not snap.unified:  # ahí la RAM y la VRAM son la misma y ya está contada
+            cabe = _acotar_contexto_a_la_ram(
+                model,
+                quant,
+                compat.kv_per_token_mb_f16(model) * _factor_kv(kv_k, kv_v) / 1024.0,
+                n_ctx,
+                ngl,
+                moe_offload=moe,
+                kv_in_ram=kv_in_ram,
+                ram_libre=ram_libre_gb(),
+            )
+            if cabe < n_ctx:
+                n_ctx, ngl, modo = ngl_for_context(model, snap, ctx=cabe, **comun)
     return LaunchPlan(ctx=n_ctx, ngl=ngl, ngl_mode=modo, moe_offload=moe, vram_budget_gb=libre)
 
 

@@ -135,6 +135,14 @@ def _la_bd_del_arnes_no_es_la_real():
 
 
 @pytest.fixture(autouse=True)
+def _ram_libre_fija(monkeypatch):
+    """El plan de arranque mira la RAM libre: sin esto dependería del equipo que pasa los tests."""
+    from core import optimizer
+
+    monkeypatch.setattr(optimizer, "ram_libre_gb", lambda: 64.0)
+
+
+@pytest.fixture(autouse=True)
 def _ningun_motor_de_verdad(monkeypatch):
     """Un test que falle puede llegar hasta el arranque: que no cargue un modelo en la GPU."""
     from core import native_runtime

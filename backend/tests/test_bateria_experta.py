@@ -124,6 +124,9 @@ def test_answer_entiende_fracciones_y_margen():
         "Q1: 3/11 (approx. 0.27)",
     ):
         assert pasa(bien, **c), bien
+    # El margen pedido manda: un céntimo de más no es la respuesta.
+    assert not pasa("Q1: 85.80", kind="answer", key="Q1", value="85.2", tol=0.005)
+    assert pasa(r"Q1: \frac{3}{11} \approx 27/99", **c)
     for mal in ("Q1: 0.25", "Q1: 11/3", "Q1: 1/0", "Q1: 3/11 or 0.25", "Q1: 0.25 ≈ 3/11"):
         assert not pasa(mal, **c), mal
 
@@ -188,6 +191,7 @@ def test_respuestas_sin_etiqueta_valen_por_orden_si_son_las_justas():
         == 100.0
     )
     assert nota("vision-receipt", "4082\n3\n12.00") == 0.0
+    assert nota("vision-receipt", "4082\n3\n12.00\n8.00\n9.00") == 0.0
     assert nota("vision-receipt", "3\n4082\n8.00\n12.00") == 0.0
     assert nota("vision-receipt", "Q1: 4082\n3\n12.00\n8.00") < 50
 
@@ -1089,6 +1093,13 @@ CON_FALLO = {
 }
 
 
+@pytest.mark.parametrize("pid", CON_CODIGO)
+def test_los_casos_no_piden_lo_que_el_sandbox_niega_en_linux(pid):
+    # Allí no se pueden crear hilos ni procesos: el caso fallaba con la solución correcta.
+    casos = "\n".join(get_prompt(pid).code_tests)
+    assert not re.search(r"\b(?:threading|multiprocessing|concurrent|subprocess|asyncio)\b", casos)
+
+
 def test_todos_los_de_codigo_tienen_solucion_de_referencia():
     assert sorted(BUENAS) == sorted(CON_FALLO) == sorted(CON_CODIGO)
 
@@ -1114,7 +1125,7 @@ async def test_entregar_el_codigo_roto_tal_cual_suspende():
 
 
 async def test_una_solucion_exponencial_solo_pierde_el_caso_grande():
-    """El caso grande va en un hilo con tope: sin eso agotaba el tiempo de todos los demás."""
+    """El caso grande lleva su propio tope: sin él agotaba el tiempo de todos los demás."""
     lenta = """
 def cheapest(edges, source, target, passes):
     best = [None]

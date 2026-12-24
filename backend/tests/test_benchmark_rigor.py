@@ -255,7 +255,22 @@ def test_las_pasadas_de_velocidad_se_cortan_antes(monkeypatch):
     asyncio.run(uno(runner, largo, {}, "m", measure=True, speed_only=True))
     corto = get_prompt("chat")
     asyncio.run(uno(runner, corto, {}, "m", measure=True, speed_only=True))
-    assert vistos == [None, b.SPEED_PASS_TOKENS, corto.target_tokens]
+    assert vistos == [largo.target_tokens, b.SPEED_PASS_TOKENS, corto.target_tokens]
+
+
+def test_el_tope_cabe_en_el_contexto_por_defecto_de_los_motores_docker():
+    # vLLM rechaza con un 400 lo que no cabe: la pregunta se quedaba sin nota.
+    from core.bench.prompts import _prompt_user_text, load_prompts
+    from core.benchmark import _hueco
+
+    for p in load_prompts():
+        entrada = (len(p.system) + len(_prompt_user_text(p))) // 3
+        assert _hueco(p, None) > p.target_tokens
+        if p.context_file:
+            continue  # la entrada ya no cabe en 4096: hace falta elegir más contexto
+        tope = min(p.target_tokens, _hueco(p, 4096))
+        assert entrada + tope <= 4096, p.id
+        assert tope >= min(p.target_tokens, 2000), p.id
 
 
 def test_una_respuesta_cortada_lo_dice():

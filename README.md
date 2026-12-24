@@ -534,13 +534,13 @@ La batería básica detecta modelos rotos y ordena los pequeños. Para saber si 
 
 `false-premise` y `grounded-answers` mezclan preguntas con y sin respuesta: negarse a todo y tragárselo todo se quedan los dos en la mitad.
 
-Los problemas con desarrollo tienen un tope de 5000 tokens. Solo la primera pasada, que es la que se puntúa, escribe la respuesta entera: el calentamiento y las demás se cortan a 512, que bastan para medir la velocidad. Si una respuesta se corta, el registro de la prueba lo dice.
+Los problemas con desarrollo tienen un tope de 5000 tokens, o los que quepan en el contexto elegido. Solo la primera pasada, que es la que se puntúa, escribe la respuesta entera: el calentamiento y las demás se cortan a 512, que bastan para medir la velocidad. Si una respuesta se corta, el registro de la prueba lo dice.
 
 > Los prompts `vision-*` solo corren en **modelos de visión** (con `mmproj`); para el resto se omiten. Las imágenes tienen ground-truth conocido (`data/vision_*.png`, generadas por `scripts/make_vision_test.py`). Los prompts `code*` **ejecutan** la salida del modelo en un subproceso aislado con sandbox (`python -I`, cwd temporal, timeout, límites de recursos, sin red, sin syscalls destructivas). Activado por defecto; desactívalo con `INFERBENCH_CODE_EXEC=0` (entonces esos prompts se omiten, no se puntúan 0).
 
 ### Cómo se puntúa: comprobaciones ponderadas
 
-Cada prompt declara `checks`: comprobaciones con peso, de ocho tipos — `any` (sinónimos), `number` (el número completo **y asignado a quien toca**), `order` (la secuencia pedida), `regex` (formato exacto), `absent` (señuelos y alucinaciones, que restan), `answer` (la respuesta **final** bajo una clave, `Q1: 42`: vale la última; se admite en frase, en palabras o en LaTeX, y no puntúa si duda, niega o enumera candidatos), `json` (el valor en una ruta, comparando datos y tipos, no texto) y `count` (cuántas veces aparece un patrón). La nota es la fracción del peso superada, y el evento SSE `quality` incluye `failed`: **qué comprobación concreta se falló**, para que la nota se pueda auditar en vez de creer un número.
+Cada prompt declara `checks`: comprobaciones con peso, de ocho tipos — `any` (sinónimos), `number` (el número completo **y asignado a quien toca**), `order` (la secuencia pedida), `regex` (formato exacto), `absent` (señuelos y alucinaciones, que restan), `answer` (la respuesta **final** bajo una clave, `Q1: 42`: vale la última; se admite en palabras, en LaTeX o en una frase sencilla, y no puntúa si duda, niega o enumera candidatos), `json` (el valor en una ruta, comparando datos y tipos, no texto) y `count` (cuántas veces aparece un patrón). La nota es la fracción del peso superada, y el evento SSE `quality` incluye `failed`: **qué comprobación concreta se falló**, para que la nota se pueda auditar en vez de creer un número.
 
 Esto sustituye al checklist de solo-palabras, que daba por buenas respuestas incorrectas. Medido sobre el historial real: 5 de 38 respuestas perfectas de `chat` tenían los planetas **desordenados** aunque el enunciado pedía orden, y `250` contaba como acierto dentro de `2500`.
 

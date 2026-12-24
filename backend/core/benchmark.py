@@ -19,6 +19,7 @@ import json
 import os
 import re
 import statistics
+import sys
 import time
 import uuid
 from contextlib import nullcontext
@@ -193,6 +194,19 @@ def supports_vision(engine: str, model: Model | None, local_path: str | None = N
 
 # Lo que nunca se guarda en el historial: la clave del motor y la del juez.
 SECRETOS = {"api_key": True, "judge": {"api_key"}}
+
+
+def _hueco(prompt: Prompt, ctx: Any) -> int:
+    """Tokens que quedan en un contexto de `ctx` para contestar a `prompt`.
+
+    vLLM, SGLang y TGI rechazan la petición entera si entrada + `max_tokens` no caben, y su
+    contexto por defecto (4096) es menor que el tope de un problema con desarrollo.
+    """
+    if not isinstance(ctx, int) or ctx <= 0:
+        return sys.maxsize
+    # Unos 3 caracteres por token, por lo bajo; una imagen ronda los 1000.
+    entrada = (len(prompt.system) + len(_prompt_user_text(prompt))) // 3
+    return max(16, ctx - entrada - 64 - (1000 if prompt.image else 0))
 
 
 class BenchmarkRequest(BaseModel):
@@ -1375,9 +1389,12 @@ class BenchmarkRunner:
         sampling = self.req.sampling
         if self.is_api:
             sampling = {"max_tokens": prompt.target_tokens + API_THINKING_TOKENS, **sampling}
-        elif speed_only:
+        else:
             tope = sampling.get("max_tokens") or prompt.target_tokens
-            sampling = {**sampling, "max_tokens": min(tope, SPEED_PASS_TOKENS)}
+            if speed_only:
+                tope = min(tope, SPEED_PASS_TOKENS)
+            tope = min(tope, _hueco(prompt, (self.resolved_opts or {}).get("contextLen")))
+            sampling = {**sampling, "max_tokens": tope}
         args = (self.base_url, model_for_engine, prompt, sampling, headers, self._client)
         if self.req.engine == "anthropic":
             stream = _stream_anthropic_chat(*args)

@@ -1587,7 +1587,7 @@
       "assert cheapest([], 'x', 'x', 0) == 0",
       "assert cheapest([('a','b',9),('a','b',2),('b','c',6)], 'a', 'c', 1) == 2",
       "assert cheapest([('a','b',1),('b','c',1),('c','d',1),('a','x',10),('x','d',1)], 'a', 'd', 1) == 1",
-      "import threading\n_n = 40\n_e = []\nfor _i in range(_n):\n    for _j in range(_n):\n        if _i + 1 < _n: _e.append(((_i, _j), (_i + 1, _j), 1 + (_i * 7 + _j * 3) % 9))\n        if _j + 1 < _n: _e.append(((_i, _j), (_i, _j + 1), 1 + (_i * 5 + _j * 11) % 9))\n_r = []\n_h = threading.Thread(target=lambda: _r.append(cheapest(_e, (0, 0), (_n - 1, _n - 1), 5)), daemon=True)\n_h.start(); _h.join(5)\nassert _r == [167]"
+      "import sys, time\n_n = 40\n_e = []\nfor _i in range(_n):\n    for _j in range(_n):\n        if _i + 1 < _n: _e.append(((_i, _j), (_i + 1, _j), 1 + (_i * 7 + _j * 3) % 9))\n        if _j + 1 < _n: _e.append(((_i, _j), (_i, _j + 1), 1 + (_i * 5 + _j * 11) % 9))\n_fin = time.perf_counter() + 5\ndef _reloj(*a):\n    if time.perf_counter() > _fin: raise TimeoutError('too slow')\n    return _reloj\nsys.settrace(_reloj)\ntry:\n    _r = cheapest(_e, (0, 0), (_n - 1, _n - 1), 5)\nfinally:\n    sys.settrace(None)\nassert _r == 167"
     ]
   },
   {

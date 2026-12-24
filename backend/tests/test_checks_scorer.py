@@ -155,20 +155,20 @@ def test_failed_checks_explains_the_score():
 
 # --------------------------- 2. contrato de la batería ---------------------------
 
-_KINDS = {"any", "number", "order", "regex", "absent"}
+_KINDS = {"any", "number", "order", "regex", "absent", "answer", "json", "count"}
 
 
 def test_every_prompt_declares_difficulty_and_version():
     for p in load_prompts():
-        assert p.difficulty in ("easy", "medium", "hard"), p.id
+        assert p.difficulty in ("easy", "medium", "hard", "expert"), p.id
         assert p.version >= 1, p.id
 
 
-def test_the_suite_covers_the_three_difficulty_tiers():
+def test_the_suite_covers_every_difficulty_tier():
     # Una batería de un solo tramo no ordena modelos: los pequeños sacan 0 en todo o los
     # grandes sacan 100 en todo. MEDIDO en la batería anterior: 3 de 7 prompts saturados.
     tramos = {p.difficulty for p in load_prompts()}
-    assert tramos == {"easy", "medium", "hard"}
+    assert tramos == {"easy", "medium", "hard", "expert"}
     duros = [p.id for p in load_prompts() if p.difficulty == "hard"]
     assert len(duros) >= 4, f"pocos prompts duros: {duros}"
 
@@ -191,6 +191,13 @@ def test_all_checks_are_well_formed():
                 assert c.of and len(c.of) >= 2, f"{p.id}: `order` necesita ≥2 grupos"
             if c.kind in ("any", "absent") and c.of:
                 assert all(isinstance(t, str) for t in c.of), f"{p.id}: {c.label}"
+            if c.kind == "answer":
+                assert c.key, f"{p.id}: `answer` sin clave en {c.label}"
+                assert c.value or c.of, f"{p.id}: `answer` sin respuesta en {c.label}"
+            if c.kind == "json":
+                assert c.path is not None, f"{p.id}: `json` sin ruta en {c.label}"
+            if c.kind == "count":
+                assert c.min >= 1, f"{p.id}: {c.label} premiaría el silencio"
             if c.pattern:
                 re.compile(c.pattern)  # revienta el test si no compila
             if c.kind == "absent":

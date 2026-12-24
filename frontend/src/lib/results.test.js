@@ -28,6 +28,7 @@ import {
   scoreLevel,
   speedLevel,
   summarizeRun,
+  scoresByGroup,
   weakSpots,
   withoutSecrets,
 } from "./runSummary.js";
@@ -87,6 +88,28 @@ test("una nota de 0 sí es una medida; una velocidad de 0, no", () => {
   assert.equal(s.score, 0);
   assert.equal(s.speed, null);
   assert.equal(weakSpots(s.items)[0].prompt, "chat");
+});
+
+test("el acierto por tema separa lo que la media general mezcla", () => {
+  const s = summarizeRun(
+    detail("a", [
+      result("code-parser", { quality: 100 }),
+      result("code-sql", { quality: 80 }),
+      result("false-premise", { quality: 10 }),
+      failed("logic-grid"), // sin respuesta: no cuenta como un 0
+    ]),
+  );
+  assert.deepEqual(scoresByGroup(s.items), [
+    { group: "code", n: 2, score: 90 },
+    { group: "trust", n: 1, score: 10 },
+  ]);
+});
+
+test("los puntos flojos se quedan en los cinco peores", () => {
+  const ids = ["logic-grid", "scheduling", "probability", "code-sql", "code-graph", "tool-calling"];
+  const s = summarizeRun(detail("a", ids.map((id, i) => result(id, { quality: 40 - i }))));
+  const flojos = weakSpots(s.items).map((i) => i.score);
+  assert.deepEqual(flojos, [35, 36, 37, 38, 39]);
 });
 
 test("con una sola pasada no hay margen", () => {

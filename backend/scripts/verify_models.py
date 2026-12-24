@@ -21,7 +21,6 @@ import os
 import re
 import struct
 import sys
-import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -98,13 +97,9 @@ def leer_cabecera(repo: str, ruta: str) -> tuple[dict[str, Any], dict[str, int]]
         fin = mb * 1024 * 1024 - 1
         trozo = pedir(f"{HF}/{repo}/resolve/main/{ruta}", cabeceras={"Range": f"bytes=0-{fin}"})
         try:
-            tensores = gguf_reader.tensor_sizes(trozo)
-        except (struct.error, IndexError, ValueError):
+            return gguf_reader.read_header(trozo)
+        except (struct.error, ValueError):
             continue  # la cabecera no cabe en este rango
-        with tempfile.TemporaryDirectory() as tmp:
-            f = Path(tmp) / "cabecera.gguf"
-            f.write_bytes(trozo)
-            return gguf_reader.read_gguf_metadata(f, max_header_bytes=len(trozo)), tensores
     raise Descartado(f"cabecera de más de {RANGOS_MB[-1]} MB en {repo}")
 
 

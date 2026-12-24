@@ -32,18 +32,20 @@ class GGUFType:
     FLOAT64 = 12
 
 
-_TIPOS_NUMERICOS = {
-    GGUFType.UINT8,
-    GGUFType.INT8,
-    GGUFType.UINT16,
-    GGUFType.INT16,
-    GGUFType.UINT32,
-    GGUFType.INT32,
-    GGUFType.UINT64,
-    GGUFType.INT64,
-    GGUFType.FLOAT32,
-    GGUFType.FLOAT64,
-    GGUFType.BOOL,  # `sliding_window_pattern`: qué capas usan ventana deslizante
+# Octetos de cada tipo de tamaño fijo. BOOL incluido: `sliding_window_pattern` dice con ellos qué
+# capas usan ventana deslizante.
+_TAMANOS = {
+    GGUFType.UINT8: 1,
+    GGUFType.INT8: 1,
+    GGUFType.UINT16: 2,
+    GGUFType.INT16: 2,
+    GGUFType.UINT32: 4,
+    GGUFType.INT32: 4,
+    GGUFType.FLOAT32: 4,
+    GGUFType.BOOL: 1,
+    GGUFType.UINT64: 8,
+    GGUFType.INT64: 8,
+    GGUFType.FLOAT64: 8,
 }
 
 # Ningún modelo se acerca a tantas capas; un array más largo no es un dato por capa.
@@ -102,13 +104,19 @@ def _read_value(data: bytes, offset: int, value_type: int) -> tuple[Any, int]:
         offset += 8
         # Los numéricos cortos se conservan: son datos por capa (`head_count_kv` en gemma3n
         # y en los híbridos). Del resto (vocabulario, merges) solo interesa el conteo.
-        guardar = arr_type in _TIPOS_NUMERICOS and arr_len <= MAX_ARRAY_POR_CAPA
+        if arr_type == GGUFType.ARRAY:
+            raise ValueError("Nested GGUF arrays are not supported")  # ggml tampoco los admite
+        if tamano := _TAMANOS.get(arr_type):
+            if offset + arr_len * tamano > len(data):
+                raise ValueError("Truncated GGUF array")
+            if arr_len > MAX_ARRAY_POR_CAPA:
+                return f"<array[{arr_len}]>", offset + arr_len * tamano
         valores: list[Any] = []
         for _ in range(arr_len):
             valor, offset = _read_value(data, offset, arr_type)
-            if guardar:
+            if tamano:
                 valores.append(valor)
-        return (valores if guardar else f"<array[{arr_len}]>"), offset
+        return (valores if tamano else f"<array[{arr_len}]>"), offset
     raise ValueError(f"Tipo GGUF desconocido: {value_type}")
 
 
@@ -238,7 +246,7 @@ def kv_bytes_per_token(meta: dict[str, Any]) -> int | None:
 
     recurrentes = campo("attention.recurrent_layers")
     intervalo = _entero(campo("full_attention_interval"))
-    con_kv = n - (_entero(campo("attention.shared_kv_layers")) or 0)
+    con_kv = min(n, n - (_entero(campo("attention.shared_kv_layers")) or 0))
     ventana = _entero(campo("attention.sliding_window"))
     patron = campo("attention.sliding_window_pattern")
     peso_swa = min(1.0, (_SLOTS * ventana + _UBATCH) / _CTX_REF) if ventana else 1.0
@@ -324,30 +332,32 @@ def estimate_param_count(meta: dict[str, Any]) -> int | None:
     return int(untied)
 
 
-def tensor_sizes(data: bytes) -> dict[str, int]:
-    """Nombre → número de elementos de cada tensor. La lista va justo detrás de los metadatos.
+def read_header(data: bytes) -> tuple[dict[str, Any], dict[str, int]]:
+    """(metadatos, número de elementos de cada tensor) de una cabecera entera.
 
-    Lanza (struct.error, IndexError o ValueError) si `data` no llega a contenerla entera.
+    Lanza (struct.error o ValueError) si `data` no llega a contenerla. Puede venir de cualquiera:
+    lo que tarda depende solo de lo que ocupa `data`, nunca de las cantidades que declare.
     """
     if len(data) < 24 or struct.unpack_from("<I", data)[0] != GGUF_MAGIC:
         raise ValueError("Not a GGUF file")
     n_tensores, n_kv = struct.unpack_from("<QQ", data, 8)
     pos = 24
+    meta: dict[str, Any] = {}
     for _ in range(n_kv):
-        _, pos = _read_string(data, pos)
+        clave, pos = _read_string(data, pos)
         (tipo,) = struct.unpack_from("<I", data, pos)
-        _, pos = _read_value(data, pos + 4, tipo)
-    out: dict[str, int] = {}
+        meta[clave], pos = _read_value(data, pos + 4, tipo)
+    tensores: dict[str, int] = {}
     for _ in range(n_tensores):
         nombre, pos = _read_string(data, pos)
         (n_dims,) = struct.unpack_from("<I", data, pos)
         if n_dims > MAX_DIMS:
             raise ValueError("Invalid GGUF tensor")
-        out[nombre] = math.prod(struct.unpack_from(f"<{n_dims}Q", data, pos + 4))
+        tensores[nombre] = math.prod(struct.unpack_from(f"<{n_dims}Q", data, pos + 4))
         pos += 4 + 8 * n_dims + 4 + 8  # dims, tipo y posición
     if pos > len(data):
         raise ValueError("Truncated GGUF header")
-    return out
+    return meta, tensores
 
 
 def active_params(meta: dict[str, Any], tensores: dict[str, int]) -> int:

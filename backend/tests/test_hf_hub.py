@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import struct
+import time
 from pathlib import Path
 
 import httpx
@@ -464,7 +465,7 @@ def test_un_tensor_con_miles_de_dimensiones_no_bloquea():
     datos = struct.pack("<IIQQ", 0x46554747, 3, 1, 0) + _texto("a")
     datos += struct.pack("<I", 30_000) + b"\xff" * 8 * 30_000 + bytes(12)
     with pytest.raises(ValueError, match="Invalid GGUF tensor"):
-        gguf_reader.tensor_sizes(datos)
+        gguf_reader.read_header(datos)
 
 
 def test_una_cabecera_con_millones_de_capas_se_rechaza(hub):
@@ -484,3 +485,47 @@ def test_lo_que_no_existe_y_lo_que_no_es_json_dan_un_error_claro(monkeypatch, re
     with pytest.raises(hf_hub.HubError) as e:
         asyncio.run(hf_hub.read("a/b-GGUF"))
     assert e.value.code == codigo
+
+
+def _array(clave: str, tipo: int, n: int, datos: bytes = b"") -> bytes:
+    return _texto(clave) + struct.pack("<IIQ", 9, tipo, n) + datos
+
+
+@pytest.mark.parametrize(
+    "campos",
+    [
+        # Capas de menos que cero: el recuento daba billones de vueltas.
+        {"llama.attention.shared_kv_layers": -(2**40), "llama.full_attention_interval": 2**50},
+        {"llama.attention.shared_kv_layers": -5},
+        {"llama.expert_count": 8, "llama.expert_used_count": "x"},
+        {"general.file_type": [1, 2]},
+        {"llama.attention.head_count": "x"},
+        {"llama.context_length": -1, "llama.attention.key_length": 2**62},
+    ],
+)
+def test_campos_imposibles_acaban_pronto_y_con_un_error_entendible(hub, monkeypatch, campos):
+    hub("a/b-GGUF", {"modelo.gguf": GB}, _cabecera())
+    real = gguf_reader.read_header
+    monkeypatch.setattr(
+        gguf_reader, "read_header", lambda d: (real(d)[0] | campos, real(d)[1] | {"x_exps.w": 9})
+    )
+
+    async def leer():
+        return await asyncio.wait_for(hf_hub.read("a/b-GGUF"), 5)
+
+    try:
+        assert asyncio.run(leer()).n_layer == 32
+    except hf_hub.HubError as e:
+        assert e.code == "unreadable"
+
+
+def test_lo_que_tarda_una_cabecera_no_depende_de_lo_que_declara():
+    inicio = struct.pack("<IIQQ", 0x46554747, 3, 0, 1)
+    lleno = bytes(4 * 1024**2)
+    t = time.perf_counter()
+    meta, _ = gguf_reader.read_header(inicio + _array("k", 0, len(lleno), lleno))
+    assert meta == {"k": f"<array[{len(lleno)}]>"}
+    for tipo in (0, 8, 9, 10):  # octetos, textos, arrays dentro de arrays y enteros
+        with pytest.raises((struct.error, ValueError)):
+            gguf_reader.read_header(inicio + _array("k", tipo, 2**63, bytes(1000)))
+    assert time.perf_counter() - t < 1

@@ -13,9 +13,8 @@ from __future__ import annotations
 import asyncio
 import re
 import struct
-import tempfile
 import time
-from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Literal
 from urllib.parse import parse_qs, quote, urlsplit
 
@@ -46,6 +45,8 @@ _RANGES = tuple(mb * 1024 * 1024 for mb in (4, 12, 32))
 # Trozos de un modelo partido de los que se leen los tensores. Más no hacen falta: solo sirven
 # para contar los expertos, y son peticiones.
 _MAX_SHARDS = 40
+# Del segundo trozo en adelante solo viene la lista de tensores.
+_SHARD_RANGES = tuple(mb * 1024 * 1024 for mb in (1, 4))
 
 
 class HubError(Exception):
@@ -256,35 +257,31 @@ async def _get_start(client: httpx.AsyncClient, url: str, n: int, repo: str) -> 
     return bytes(data[:n])
 
 
-def _parse_header(data: bytes) -> tuple[dict[str, Any], dict[str, int]]:
-    """Metadatos y tensores. Lanza si la cabecera no cabe entera en `data`."""
-    tensores = gguf_reader.tensor_sizes(data)
-    with tempfile.TemporaryDirectory() as tmp:
-        f = Path(tmp) / "header.gguf"
-        f.write_bytes(data)
-        return gguf_reader.read_gguf_metadata(f, max_header_bytes=len(data)), tensores
+# Leer una cabecera es trabajo de CPU sobre datos de cualquiera. De una en una y en un hilo aparte:
+# varias a la vez se quitan el GIL unas a otras, y las del repositorio no gastan el pool común.
+_LECTOR = ThreadPoolExecutor(1, thread_name_prefix="gguf")
+_CORRUPTO = (struct.error, LookupError, TypeError, ValueError, ArithmeticError, MemoryError)
+
+
+def _unreadable(repo: str) -> HubError:
+    return HubError(422, "unreadable", f"The GGUF header of {repo} could not be read.")
 
 
 async def _header(
-    client: httpx.AsyncClient, repo: str, ruta: str
+    client: httpx.AsyncClient, repo: str, ruta: str, rangos: tuple[int, ...] = _RANGES
 ) -> tuple[dict[str, Any], dict[str, int]]:
     url = f"{HF}/{repo}/resolve/main/{quote(ruta)}"
-    for n in _RANGES:
+    for n in rangos:
         data = await _get_start(client, url, n, repo)
         if data[:4] != b"GGUF":
             break
         try:
-            return await asyncio.to_thread(_parse_header, data)
-        except (
-            struct.error,
-            LookupError,
-            ValueError,
-            ArithmeticError,
-            MemoryError,
-            RecursionError,
-        ):
+            return await asyncio.get_running_loop().run_in_executor(
+                _LECTOR, gguf_reader.read_header, data
+            )
+        except _CORRUPTO:
             continue  # la cabecera no cabe en este rango
-    raise HubError(422, "unreadable", f"The GGUF header of {repo} could not be read.")
+    raise _unreadable(repo)
 
 
 # --- De un repositorio a un Model ----------------------------------------------------------------
@@ -381,17 +378,33 @@ async def read(repo: str) -> Model:
         leer = min(versiones, key=lambda v: (len(v.files), v.size))
         meta, tensores = await _header(client, repo, leer.files[0])
         resto = leer.files[1:_MAX_SHARDS]
-        for _, otros in await asyncio.gather(*(_header(client, repo, f) for f in resto)):
+        for _, otros in await asyncio.gather(
+            *(_header(client, repo, f, _SHARD_RANGES) for f in resto)
+        ):
             tensores |= otros
 
-    arch = str(meta.get("general.architecture") or "")
-    ilegible = HubError(422, "unreadable", f"The GGUF header of {repo} could not be read.")
     try:
-        s = await asyncio.to_thread(gguf_reader.summarize, meta)
-    except (TypeError, ValueError, ArithmeticError) as e:
-        raise ilegible from e
+        modelo = await asyncio.get_running_loop().run_in_executor(
+            _LECTOR, _to_model, repo, datos, versiones, leer, meta, tensores
+        )
+    except _CORRUPTO as e:  # campos de otro tipo o con valores imposibles
+        raise _unreadable(repo) from e
+    modelo.min_llamacpp = await _min_build(modelo.arch)
+    return modelo
+
+
+def _to_model(
+    repo: str,
+    datos: dict[str, Any],
+    versiones: list[_Version],
+    leer: _Version,
+    meta: dict[str, Any],
+    tensores: dict[str, int],
+) -> Model:
+    arch = str(meta.get("general.architecture") or "")
+    s = gguf_reader.summarize(meta)
     if (s["n_layer"] or 0) > gguf_reader.MAX_ARRAY_POR_CAPA:
-        raise ilegible
+        raise ValueError("Too many layers")
     if meta.get("general.type") in ("adapter", "mmproj") or not s["n_layer"]:
         raise HubError(422, "notAModel", f"{repo} is an add-on for another model.")
     if _NOT_CHAT.match(arch):
@@ -407,7 +420,7 @@ async def read(repo: str) -> Model:
         activos = total  # dice tener expertos y no se encuentran: se trata como denso
     card = datos.get("cardData") or {}
     tags_hf = [str(t) for t in datos.get("tags") or []]
-    mmproj = _mmproj(ficheros)
+    mmproj = _mmproj({s["rfilename"]: s.get("size") or 0 for s in datos.get("siblings") or []})
     tarea = datos.get("pipeline_tag")
     nombre = _name(repo)
     tags = [
@@ -446,7 +459,6 @@ async def read(repo: str) -> Model:
         n_head_kv=s["n_head_kv"],
         head_dim=s["head_dim"],
         kv_bytes=s["kv_bytes"],
-        min_llamacpp=await _min_build(arch),
         source="hf",
         arch=arch,
     )

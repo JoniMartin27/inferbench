@@ -4,6 +4,7 @@ import { FolderSearch, SearchX } from "lucide-react";
 import { useI18n } from "../i18n/index.jsx";
 import { isImageModel, isUsableStatus, modelAvailableOn, verdictRank } from "../lib/domain.js";
 import { formatGb, formatParams } from "../lib/format.js";
+import { localKind } from "../lib/modelGuide.js";
 import { useCatalog } from "../state/catalog.js";
 import { useLocalModels, useRecommendations } from "../state/queries.js";
 import { Button, Dialog, EmptyState, Loading, Meta, QueryState, SearchInput, Segmented } from "../ui/index.js";
@@ -132,7 +133,7 @@ function LocalList({ query, onPick }) {
     <QueryState query={local} loadingLabel={t("picker.scanning")}>
       {(files) => {
         const rows = files.filter(
-          (f) => !f.is_projector && !f.error && matches(query, f.filename, f.name, f.architecture),
+          (f) => localKind(f) === "model" && matches(query, f.filename, f.name, f.architecture),
         );
         return (
           <>

@@ -195,7 +195,7 @@ def test_un_auxiliar_puede_vivir_en_otro_repo():
     )
     assert mm.aux_path(m, "llm") == raiz / "unsloth__Qwen3-4B-GGUF" / "Qwen3-4B-Q4_K_M.gguf"
     assert mm.aux_path(m, "vae") == (
-        raiz / "Comfy-Org__flux2-klein-4B" / "split_files/vae/flux2-vae.safetensors"
+        raiz / "Comfy-Org__Flux-2-Klein-4B" / "split_files/vae/flux2-vae.safetensors"
     )
     assert mm.aux_path(m, "clip_l") is None
 
@@ -215,11 +215,18 @@ async def test_cada_auxiliar_se_baja_de_su_repo(monkeypatch, tmp_path):
     base = "https://huggingface.co"
     assert urls == [
         f"{base}/leejet/Z-Image-Turbo-GGUF/resolve/main/z_image_turbo-Q4_K.gguf",
-        f"{base}/Comfy-Org/z_image_turbo/resolve/main/split_files/vae/ae.safetensors",
+        f"{base}/Comfy-Org/Z-Image-Turbo/resolve/main/split_files/vae/ae.safetensors",
         f"{base}/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/"
         "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
     ]
     assert set(aux) == {"diffusion_model", "vae", "llm"}
+
+
+def test_no_se_recomienda_un_modelo_de_imagen_para_conversar():
+    from api.optimize import _recommendations
+
+    filas = _recommendations(top=500, quality_floor=False)
+    assert filas and not [f.model.id for f in filas if f.model.is_image]
 
 
 def test_el_codificador_llm_llega_a_la_orden():

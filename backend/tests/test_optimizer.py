@@ -263,8 +263,44 @@ def test_la_ram_libre_no_toca_lo_que_no_va_a_la_ram(monkeypatch):
 
 
 def test_un_moe_tampoco_llena_la_ram_libre(monkeypatch):
-    moe = dict(vram=1.0, model_id="qwen3-30b-a3b")
+    moe = dict(vram=3.0, model_id="qwen3-30b-a3b")
     holgado = _plan_ocupado(monkeypatch, ram=64.0, **moe)
     justo = _plan_ocupado(monkeypatch, ram=6.0, **moe)
     assert holgado.ctx > _TOPE
-    assert justo.ctx == _TOPE and justo.ngl >= holgado.ngl
+    assert justo.ctx == _TOPE
+    assert justo.ngl > holgado.ngl, "con menos contexto caben más capas"
+
+
+@pytest.mark.parametrize(
+    ("model_id", "quant", "vram", "ram"),
+    [
+        ("granite-3.1-3b-a800m", "Q8_0", 0.01, 6.0),  # nada en la gráfica
+        ("qwen3-30b-a3b", "Q4_K_M", 5.0, 26.0),  # todas las capas, con los expertos fuera
+    ],
+)
+def test_los_expertos_que_van_a_la_ram_cuentan(monkeypatch, model_id, quant, vram, ram):
+    plan = _plan_ocupado(
+        monkeypatch, vram=vram, ram=ram, model_id=model_id, quant=quant, kv_in_ram=True
+    )
+    m = get_model(model_id)
+    pesos = compat.get_model_size_gb(m, quant)
+    capas = min(plan.ngl, m.n_layer)
+    con_expertos = min(capas, m.n_layer - plan.moe_offload)
+    activo = m.active_b / m.params_b
+    fuera = pesos * (1 - (activo * capas + (1 - activo) * con_expertos) / m.n_layer)
+    kv = plan.ctx * compat.get_kv_per_token_gb(m, "q8_0")
+    assert _TOPE < plan.ctx
+    assert ram * 0.65 < fuera + kv <= ram * 0.7
+
+
+def test_en_memoria_unificada_no_se_aplica(monkeypatch):
+    mac = _hw(16.0, 16.0)
+    mac = mac.model_copy(update={"gpus": [mac.gpus[0].model_copy(update={"vendor": "apple"})]})
+    monkeypatch.setattr(optimizer, "native_vram_budget_gb", lambda: 0.0)
+    monkeypatch.setattr(optimizer, "gpu_memory_gb", lambda: (0.0, 0.0))
+    comun = dict(quant="Q4_K_M", kv_k="q8_0", kv_v="q8_0", kv_in_ram=True)
+    planes = []
+    for libre in (1.0, 64.0):
+        monkeypatch.setattr(optimizer, "ram_libre_gb", lambda libre=libre: libre)
+        planes.append(optimizer.plan_launch(get_model("yi-coder-9b"), mac, **comun))
+    assert planes[0] == planes[1] and planes[0].ctx > _TOPE

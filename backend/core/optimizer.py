@@ -545,7 +545,8 @@ def _acotar_contexto_a_la_ram(
         return ctx
     pesos = compat.get_model_size_gb(model, quant)
     if model.is_moe and moe_offload:
-        pesos_fuera = pesos - compat.moe_weights_vram_gb(model, pesos, moe_offload, en_gpu)
+        en_vram = compat.moe_weights_vram_gb(model, pesos, moe_offload, en_gpu)
+        pesos_fuera = pesos - (en_vram - compat.MOE_MARGEN_GB)
     else:
         pesos_fuera = pesos * (1.0 - en_gpu / n_layer)
     para_kv = max(0.0, ram_libre * 0.7 - pesos_fuera)
@@ -769,7 +770,7 @@ def plan_launch(
         n_ctx, ngl, modo = ngl_for_context(model, snap, ctx=ctx, **comun)
     else:
         n_ctx, ngl, modo = plan_llamacpp_run(model, snap, **comun)
-        if not snap.unified:  # ahí la RAM y la VRAM son la misma y ya está contada
+        if not snap.unified:  # ahí la RAM y la VRAM son la misma: el reparto es otro
             cabe = _acotar_contexto_a_la_ram(
                 model,
                 quant,

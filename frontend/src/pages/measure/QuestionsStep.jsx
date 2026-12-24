@@ -2,7 +2,7 @@
 import { ShieldCheck } from "lucide-react";
 import { useT } from "../../i18n/index.jsx";
 import { Difficulty } from "../../components/domain.jsx";
-import { canSee } from "../../lib/benchmarkConfig.js";
+import { canSee, formModelId } from "../../lib/benchmarkConfig.js";
 import { DEFAULT_PROMPTS, EXPERT_PROMPTS, PROMPTS, PROMPT_GROUPS, sortPrompts } from "../../lib/domain.js";
 import { Button, Card, Checkbox, FieldGroup, Section } from "../../ui/index.js";
 
@@ -11,9 +11,9 @@ const same = (a, b) => a.length === b.length && a.every((id) => b.includes(id));
 export function QuestionsStep({ measure }) {
   const t = useT();
   const { patch, resolved, model, form } = measure;
+  const chosen = resolved.prompts;
   // Sin modelo aún no se sabe: se deja elegir y, si no ve imágenes, se apartan al elegirlo.
-  const sees = canSee(resolved, model) || (!model && !resolved.local && !form.customModel);
-  const chosen = sees ? form.prompts : resolved.prompts;
+  const sees = canSee(resolved, model) || !formModelId(resolved);
   const available = PROMPTS.filter((p) => sees || !p.vision).map((p) => p.id);
   const exam = EXPERT_PROMPTS.filter((id) => available.includes(id));
   const set = (prompts) => patch({ prompts: sortPrompts(prompts) });

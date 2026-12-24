@@ -532,19 +532,21 @@ La batería básica detecta modelos rotos y ordena los pequeños. Para saber si 
 | Textos largos | `long-context-multihop`, `long-context-updates` | 136 memorandos (~5k tokens) que se corrigen y anulan entre sí: hay que quedarse con el estado final |
 | Imágenes | `vision-chart`, `vision-receipt`, `vision-grid` | leer valores contra un eje · ver que el cambio de un tique está mal · posiciones relativas |
 
-`false-premise` y `grounded-answers` mezclan preguntas con y sin respuesta: negarse a todo puntúa igual de mal que tragárselo todo.
+`false-premise` y `grounded-answers` mezclan preguntas con y sin respuesta: negarse a todo y tragárselo todo se quedan los dos en la mitad.
+
+Los problemas con desarrollo tienen un tope de 5000 tokens. Solo la primera pasada, que es la que se puntúa, escribe la respuesta entera: el calentamiento y las demás se cortan a 512, que bastan para medir la velocidad. Si una respuesta se corta, el registro de la prueba lo dice.
 
 > Los prompts `vision-*` solo corren en **modelos de visión** (con `mmproj`); para el resto se omiten. Las imágenes tienen ground-truth conocido (`data/vision_*.png`, generadas por `scripts/make_vision_test.py`). Los prompts `code*` **ejecutan** la salida del modelo en un subproceso aislado con sandbox (`python -I`, cwd temporal, timeout, límites de recursos, sin red, sin syscalls destructivas). Activado por defecto; desactívalo con `INFERBENCH_CODE_EXEC=0` (entonces esos prompts se omiten, no se puntúan 0).
 
 ### Cómo se puntúa: comprobaciones ponderadas
 
-Cada prompt declara `checks`: comprobaciones con peso, de ocho tipos — `any` (sinónimos), `number` (el número completo **y asignado a quien toca**), `order` (la secuencia pedida), `regex` (formato exacto), `absent` (señuelos y alucinaciones, que restan), `answer` (la respuesta **final** bajo una clave, `Q1: 42`: vale la última, se admite en frase y enumerar candidatos no puntúa), `json` (el valor en una ruta, comparando datos y tipos, no texto) y `count` (cuántas veces aparece un patrón). La nota es la fracción del peso superada, y el evento SSE `quality` incluye `failed`: **qué comprobación concreta se falló**, para que la nota se pueda auditar en vez de creer un número.
+Cada prompt declara `checks`: comprobaciones con peso, de ocho tipos — `any` (sinónimos), `number` (el número completo **y asignado a quien toca**), `order` (la secuencia pedida), `regex` (formato exacto), `absent` (señuelos y alucinaciones, que restan), `answer` (la respuesta **final** bajo una clave, `Q1: 42`: vale la última; se admite en frase, en palabras o en LaTeX, y no puntúa si duda, niega o enumera candidatos), `json` (el valor en una ruta, comparando datos y tipos, no texto) y `count` (cuántas veces aparece un patrón). La nota es la fracción del peso superada, y el evento SSE `quality` incluye `failed`: **qué comprobación concreta se falló**, para que la nota se pueda auditar en vez de creer un número.
 
 Esto sustituye al checklist de solo-palabras, que daba por buenas respuestas incorrectas. Medido sobre el historial real: 5 de 38 respuestas perfectas de `chat` tenían los planetas **desordenados** aunque el enunciado pedía orden, y `250` contaba como acierto dentro de `2500`.
 
 ### Validar la batería, no solo los modelos
 
-- `backend/tests/test_checks_scorer.py` exige que **una respuesta modelo de cada prompt saque 100** y que el fallo típico se quede en ≤60. Un baremo que nadie puede aprobar está tan roto como uno que aprueba cualquier cosa.
+- `backend/tests/test_checks_scorer.py` exige que **una respuesta modelo de cada prompt básico saque 100** y que el fallo típico se quede en ≤60. Un baremo que nadie puede aprobar está tan roto como uno que aprueba cualquier cosa.
 - `backend/tests/test_bateria_experta.py` va más allá en el tramo experto: **recalcula cada solución** por fuerza bruta, simulación o a partir del generador de los datos, sin leerla del baremo. En los de código, pasa una solución correcta y varias con un fallo plausible, que tienen que perder nota.
 - `python backend/scripts/audit_scoring.py --compare` re-puntúa el historial guardado (**solo lectura**) y reporta por prompt cuántas notas distintas produce, el % que se queda en el techo y qué comprobaciones fallan más. Si un prompt solo da dos notas o el 40% saca 100, ha dejado de discriminar y toca endurecerlo.
 - Cada resultado guarda `prompt_version` y `scorer`. **Sube `version` al cambiar un enunciado o un baremo**: sin eso, comparar notas de runs distintas no significa nada (pasó de verdad — filas de `chat` con respuestas a dos preguntas diferentes).

@@ -26,7 +26,7 @@ Todos los cambios notables de InferBench. El formato sigue
 - `core/benchmark.py` empieza a repartirse en `core/bench/` (prompts y scorers).
 
 ### Cambiado
-- De cada respuesta se guardan 12.000 caracteres en vez de 4.000.
+- De cada respuesta se guardan 24.000 caracteres en vez de 4.000.
 - Las recomendaciones ponen primero los modelos publicados en el último año.
 - Las pruebas con llama.cpp, Ollama, vLLM y SGLang piden al modelo que conteste sin razonar antes; en las APIs se
   deja sitio aparte para el razonamiento. Las notas de los modelos que razonan no se pueden

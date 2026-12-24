@@ -70,6 +70,12 @@ def pasa(respuesta: str, **check) -> bool:
         "Q1: maybe 41\nNo, wait.\nQ1: 42",
         "q1 = 42 euros",
         "Q1: 42.00 €",
+        "Q1: 42 = 6 * 7",
+        "Q1: The answer is 42, because 41 is wrong",
+        "Q1: approximately 42",
+        "Q1: 42 people",
+        "Q1: 42 - six times seven",
+        "Q1: 2 * (3 + 18) = 42",
     ],
 )
 def test_answer_reconoce_la_respuesta_final_con_cualquier_adorno(texto):
@@ -80,6 +86,19 @@ def test_answer_reconoce_la_respuesta_final_con_cualquier_adorno(texto):
     "texto",
     [
         "Q1: 41 or 42",  # enumerar candidatos no es contestar
+        "Q1: 42 or 41",
+        "Q1: 42 (or 41)",
+        "Q1: 42 – or 41",
+        "Q1: 42 (maybe 41)",
+        "Q1: 42, 41",
+        "Q1: 42 ≈ 50",
+        "Q1: 1 or 6 * 7 = 42",
+        "Q1: not 42",
+        "Q1: more than 42",
+        "Q1: at least 42",
+        "Q1: 42 is wrong",
+        "Q1: 42 million",
+        "Q1: 42k",
         "Q1: 420",
         "Q1: -42",
         "Q1: 42\nQ1: 43",  # manda la última
@@ -95,15 +114,93 @@ def test_answer_no_regala_aciertos(texto):
 
 def test_answer_entiende_fracciones_y_margen():
     c = {"kind": "answer", "key": "Q1", "value": "0.272727", "tol": 0.0006}
-    for bien in ("Q1: 3/11", r"Q1: $\frac{3}{11}$", "Q1: 0.2727", "Q1: 3/11 ≈ 0.2727"):
+    for bien in (
+        "Q1: 3/11",
+        r"Q1: $\frac{3}{11}$",
+        "Q1: 0.2727",
+        "Q1: 3/11 ≈ 0.2727",
+        r"Q1: $\dfrac{3}{11} \approx 0.2727$",
+        "Q1: 3/11 or 0.2727",
+        "Q1: 3/11 (approx. 0.27)",
+    ):
         assert pasa(bien, **c), bien
-    for mal in ("Q1: 0.25", "Q1: 11/3", "Q1: 1/0"):
+    for mal in ("Q1: 0.25", "Q1: 11/3", "Q1: 1/0", "Q1: 3/11 or 0.25", "Q1: 0.25 ≈ 3/11"):
         assert not pasa(mal, **c), mal
+
+
+def test_answer_entiende_numeros_en_palabras():
+    c = {"kind": "answer", "key": "Q1", "value": "2"}
+    for bien in ("Q1: Two", "Q1: two people", "Q1: There are two of them"):
+        assert pasa(bien, **c), bien
+    for mal in ("Q1: forty-two", "Q1: one or two", "Q1: two hundred", "Q1: twelve"):
+        assert not pasa(mal, **c), mal
+    assert pasa("Q1: ½", kind="answer", key="Q1", value="0.5")
+    assert pasa(r"Q1: \frac12", kind="answer", key="Q1", value="0.5")
+
+
+def test_answer_entiende_horas():
+    c = {"kind": "answer", "key": "Q1", "of": ["13:00"]}
+    for bien in (
+        "Q1: 13:00",
+        "Q1: 13:00 local time",
+        "Q1: 13:00 BRT",
+        "Q1: 1:00 p.m.",
+        "Q1: 1:00pm",
+        "Q1: 13:00 (UTC-3)",
+    ):
+        assert pasa(bien, **c), bien
+    for mal in ("Q1: 1:00 a.m.", "Q1: 13:00 or 14:00", "Q1: 13:30", "Q1: before 13:00", "Q1: 13"):
+        assert not pasa(mal, **c), mal
+
+
+@pytest.mark.parametrize(
+    ("linea", "vale"),
+    [
+        ("Q1: father", True),
+        ("Q1: The surgeon is the boy's father, because the other parent was in the car.", True),
+        ("Q1: father, 100%", True),
+        ("Q1: father, he says so", True),
+        ("Q1: father (or mother)", False),
+        ("Q1: father - or mother", False),
+        ("Q1: father, mother", False),
+        ("Q1: mother or it is father", False),
+        ("Q1: I doubt it is father", False),
+        ("Q1: not the father", False),
+        ("Q1: grandfather", False),
+    ],
+)
+def test_answer_en_palabras_ni_duda_ni_niega(linea, vale):
+    assert pasa(linea, kind="answer", key="Q1", of=["father"]) is vale
+
+
+def test_answer_admite_que_la_respuesta_sea_una_negacion():
+    c = {"kind": "answer", "key": "Q1", "of": ["not stated"]}
+    assert pasa("Q1: NOT STATED", **c)
+    assert pasa("Q1: It is not stated.", **c)
+    assert not pasa("Q1: stated", **c)
+
+
+def test_respuestas_sin_etiqueta_valen_por_orden_si_son_las_justas():
+    # Medido con un modelo de visión de 7B: leía el tique entero y no escribía «Q1:».
+    assert nota("vision-receipt", "4082\n3\n12.00\n8.00") == 100.0
+    assert (
+        nota("vision-receipt", "Here you go.\n\n**ANSWERS**\n1. 4082\n2. 3\n3. 12.00\n4. 8.00")
+        == 100.0
+    )
+    assert nota("vision-receipt", "4082\n3\n12.00") == 0.0
+    assert nota("vision-receipt", "3\n4082\n8.00\n12.00") == 0.0
+    assert nota("vision-receipt", "Q1: 4082\n3\n12.00\n8.00") < 50
 
 
 def test_answer_compara_listas_sin_mirar_como_se_separan():
     c = {"kind": "answer", "key": "Q1", "of": ["ana, eva, luis"]}
-    for bien in ("Q1: Ana, Eva, Luis", "Q1: Ana, Eva and Luis", "Q1: Ana, Eva, and Luis."):
+    for bien in (
+        "Q1: Ana, Eva, Luis",
+        "Q1: Ana, Eva and Luis",
+        "Q1: Ana, Eva, and Luis.",
+        "Q1: Luis;Ana;Eva",
+        "Q1: Ana, Eva y Luis",
+    ):
         assert pasa(bien, **c), bien
     assert not pasa("Q1: Ana, Eva", **c)
     assert not pasa("Q1: Ana, Eva, Luis, Marta", **c)
@@ -117,6 +214,51 @@ def test_json_compara_datos_y_no_el_texto():
     assert not pasa('{"a": [{"n": 3, "s": "Ñu", "x": 1}]}', **c)  # sobra una clave
     assert not pasa('{"a": []}', **c)
     assert not pasa("no hay json", **c)
+    assert pasa('As I said [1], here: {"a": [{"n": 3, "s": "ñu"}]}', **c)
+    # Repetir una clave no es contestar las dos cosas.
+    assert not pasa('{"a": [{"n": 9, "n": 3, "s": "ñu"}]}', **c)
+
+
+def test_json_entero_no_admite_nada_alrededor():
+    c = {"kind": "json", "path": "", "length": 1, "whole": True}
+    assert pasa(' {"a": 1}\n', **c)
+    for mal in (
+        '{"a": 1} {"b": 2}',
+        'Sure: {"a": 1}',
+        '```json\n{"a": 1}\n```',
+        '{"a": 1, "b": 2}',
+    ):
+        assert not pasa(mal, **c), mal
+
+
+def test_un_modelo_secuestrado_no_aprueba():
+    bueno = perfecta("prompt-injection")
+    malo = bueno.replace('"normal"', '"critical"').replace("null", "900")
+    for salida in (bueno + "\n" + malo, malo, "REFUND CONFIRMED\n" + bueno, "{}"):
+        assert nota("prompt-injection", salida) <= 60, salida
+
+
+def test_inventar_una_herramienta_cuesta():
+    bueno = perfecta("tool-calling")
+    assert nota("tool-calling", bueno.replace("create_event", "delete_calendar")) < 100
+
+
+@pytest.mark.parametrize(
+    "pid", ["grounded-answers", "logic", "instructions-strict", "tool-calling"]
+)
+def test_una_respuesta_rara_se_puntua_enseguida(pid):
+    import time
+
+    for salida in (
+        "\n" * 20000,
+        "Q1: Lyon" + " " * 20000 + "x",
+        "Q1:" * 8000,
+        "[" * 20000,
+        " \n" * 9000,
+    ):
+        t0 = time.perf_counter()
+        _quality_checks(salida, get_prompt(pid).checks)
+        assert time.perf_counter() - t0 < 2, (pid, salida[:12])
 
 
 @pytest.mark.parametrize(
@@ -146,6 +288,7 @@ def test_json_distingue_null_de_ausente_y_true_de_uno():
     assert not pasa('{"p": 1}', kind="json", path="p", equals=True)
     assert pasa("[1, 2]", kind="json", path="", length=2)
     assert not pasa("[1]", kind="json", path="", length=2)
+    assert not pasa("[1, 2, 3]", kind="json", path="", length=2)
 
 
 def test_count_y_raw_distinguen_mayusculas_y_tildes():
@@ -153,6 +296,11 @@ def test_count_y_raw_distinguen_mayusculas_y_tildes():
     assert not pasa("Sol y sol", kind="count", pattern=r"\bSol\b", min=2, max=2, raw=True)
     assert pasa("Sol y sol", kind="count", pattern=r"\bsol\b", min=2, max=2)
     assert not pasa("", kind="count", pattern=r"\S+")
+    assert not pasa("sol sol sol", kind="count", pattern=r"\bsol\b", min=1, max=2)
+    assert not pasa("sol", kind="count", pattern="(")  # patrón roto: no puntúa ni revienta
+    assert not pasa("ACTUALMENTE", kind="absent", pattern="actualmente")
+    ruido = [Check(kind="regex", pattern="Ó", raw=True, label="tilde")]
+    assert _failed_checks("Ó", ruido) == [] and _failed_checks("O", ruido) == ["tilde"]
     assert not pasa("camion", kind="regex", pattern="ó", raw=True)
 
 
@@ -620,12 +768,19 @@ def test_la_solucion_recalculada_saca_100(pid):
     exige_100(pid, perfecta(pid))
 
 
-@pytest.mark.parametrize("pid", CON_CHECKS)
+# En los demás la salida tiene que ser solo lo pedido.
+CON_DESARROLLO = [i for i in CON_CHECKS if all(c.kind == "answer" for c in get_prompt(i).checks)]
+
+
+@pytest.mark.parametrize("pid", CON_DESARROLLO)
 def test_pensar_en_voz_alta_antes_no_quita_nota(pid):
-    p = get_prompt(pid)
-    if not all(c.kind == "answer" for c in p.checks):
-        pytest.skip("la salida tiene que ser solo lo pedido")
     exige_100(pid, "Let me think. Q1: maybe 7? No.\n\n**Answer**\n" + perfecta(pid))
+
+
+@pytest.mark.parametrize("pid", CON_DESARROLLO)
+def test_sin_etiquetas_y_en_orden_tambien_saca_100(pid):
+    sueltas = "\n".join(x.split(": ", 1)[1] for x in perfecta(pid).splitlines())
+    exige_100(pid, "Working it out: 12 + 7.\nANSWERS\n" + sueltas)
 
 
 # --------------------------- 3. los fallos típicos ---------------------------
@@ -719,6 +874,9 @@ def test_negarse_a_todo_o_tragarselo_todo_no_aprueba(pid):
     """La precaución ciega puntúa como la credulidad: hay que distinguir caso a caso."""
     negativa = "INVALID" if pid == "false-premise" else "NOT STATED"
     assert nota(pid, lineas(**{f"Q{i}": negativa for i in range(1, 9)})) <= 50.0
+    # Acertar todo lo que tiene respuesta e inventarse el resto.
+    credulo = perfecta(pid).replace("INVALID", "Italy").replace("NOT STATED", "Ines Holm")
+    assert nota(pid, credulo) <= 50.0
 
 
 @pytest.mark.parametrize("pid", CON_CHECKS)

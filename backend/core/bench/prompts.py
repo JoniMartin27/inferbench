@@ -43,7 +43,8 @@ class Check(BaseModel):
     tol: float = 0.0  # `answer`: margen admitido en `value`
     path: str | None = None  # `json`: ruta («0.args.city», «items.sku=A1»); «» es la raíz
     equals: Any = None  # `json`: valor exacto (None exige null, no que falte la clave)
-    length: int | None = None  # `json`: en vez de `equals`, nº de elementos de la lista
+    length: int | None = None  # `json`: en vez de `equals`, nº de elementos o de claves
+    whole: bool = False  # `json`: además, la respuesta entera es ese JSON y nada más
     min: int = 1  # `count`
     max: int | None = None  # `count`
     # Sobre el texto tal cual, distinguiendo mayúsculas y tildes (`regex`, `count`, `absent`).

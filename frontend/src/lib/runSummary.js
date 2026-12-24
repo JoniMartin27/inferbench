@@ -7,7 +7,7 @@ const number = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const measured = (v) => (number(v) > 0 ? v : null);
 
 // Lo que se guarda de la respuesta del modelo se corta aquí (OUTPUT_LIMIT en core/benchmark.py).
-export const OUTPUT_LIMIT = 12000;
+export const OUTPUT_LIMIT = 24000;
 
 export function cleanResult(result, cloud) {
   const ok = !result.error;

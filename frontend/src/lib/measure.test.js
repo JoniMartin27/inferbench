@@ -311,7 +311,8 @@ const sweep = (versions) => {
   const summaries = queue.map((id) =>
     summarizeRun({ run: { id, engine: "llamacpp", status: "done", opts_json: "{}" }, results: results.filter((x) => x.run_id === id) }),
   );
-  return { best: bestVersion(rows), speed: winner("speed", fairStats(summaries).stats) };
+  const { stats } = fairStats(summaries);
+  return { best: bestVersion(rows), speed: winner("speed", stats), score: winner("score", stats) };
 };
 const said = ({ best }) => [best.best.quant, best.other.quant, best.reason];
 
@@ -351,12 +352,14 @@ test("la comparación se abre con las pruebas del veredicto, sin las que quedaro
   assert.deepEqual(speedOf(queue).tied, ["Q4_K_M", "Q8_0"]);
 });
 
-test("tres puntos de acierto no distinguen dos versiones; más, sí", () => {
-  // 64,4 − 61,4 no da 3 exacto en coma flotante.
-  for (const [a, b] of [[64.4, 61.4], [65.4, 62.4], [3.1, 0.1], [90, 87]])
-    assert.ok(["tie", "betterScore"].includes(sweep({ Q8_0: [100, 5, a], Q4_K_M: [100, 5, b] }).best.reason), `${a} ${b}`);
-  assert.deepEqual(said(sweep({ Q8_0: [100, 5, 90], Q4_K_M: [100, 5, 87] })), ["Q4_K_M", "Q8_0", "tie"]);
-  assert.deepEqual(said(sweep({ Q8_0: [100, 5, 90], Q4_K_M: [100, 5, 86] })), ["Q8_0", "Q4_K_M", "betterScore"]);
+test("cinco puntos de acierto no distinguen dos versiones; más, sí, igual que en la comparación", () => {
+  // 64,4 − 59,4 y 5,1 − 0,1 no dan 5 exacto en coma flotante: decida lo que decida, las dos lo mismo.
+  for (const [a, b] of [[64.4, 59.4], [65.4, 60.4], [5.1, 0.1], [90, 85], [90, 86], [90, 84]]) {
+    const { best, score } = sweep({ Q8_0: [100, 5, a], Q4_K_M: [100, 5, b] });
+    assert.equal(best.reason, score.tied.length ? "tie" : "betterScore", `${a} ${b}`);
+  }
+  for (const near of [86, 85]) assert.deepEqual(said(sweep({ Q8_0: [100, 5, 90], Q4_K_M: [100, 5, near] })), ["Q4_K_M", "Q8_0", "tie"]);
+  assert.deepEqual(said(sweep({ Q8_0: [100, 5, 90], Q4_K_M: [100, 5, 84] })), ["Q8_0", "Q4_K_M", "betterScore"]);
 });
 
 test("dos velocidades distintas no se enseñan iguales", () => {
@@ -366,18 +369,23 @@ test("dos velocidades distintas no se enseñan iguales", () => {
 });
 
 test("Medir nunca contradice a la comparación completa", () => {
-  const options = [80, 100, 104, 130].flatMap((tps) => [1, 15, 40].flatMap((std) => [40, 88, 90].map((q) => [tps, std, q])));
+  const options = [80, 100, 104, 130].flatMap((tps) => [1, 15, 40].flatMap((std) => [40, 86, 90].map((q) => [tps, std, q])));
   const seen = new Set();
   for (const a of options)
     for (const b of options)
       for (const c of [null, [80, 1, 90], [110, 1, 40], [110, 40, 89], [130, 15, 90]]) {
-        const { best: out, speed } = sweep(c ? { Q8_0: a, Q4_K_M: b, Q2_K: c } : { Q8_0: a, Q4_K_M: b });
+        const { best: out, speed, score } = sweep(c ? { Q8_0: a, Q4_K_M: b, Q2_K: c } : { Q8_0: a, Q4_K_M: b });
         const { best, other, reason } = out;
         const fastest = [speed.id, ...speed.tied];
+        const finest = [score.id, ...score.tied];
         const context = JSON.stringify({ a, b, c, best: best.quant, other: other.quant, reason });
         seen.add(reason);
-        if (reason === "worthSlower") assert.ok(other.run_id === speed.id && !fastest.includes(best.run_id) && other.score < best.score, context);
+        if (reason === "worthSlower") assert.ok(other.run_id === speed.id && !fastest.includes(best.run_id) && !finest.includes(other.run_id), context);
         if (["winsBoth", "fasterSame"].includes(reason)) assert.ok(best.speed > other.speed && !fastest.includes(other.run_id), context);
+        // Solo se recomienda una de las que la comparación no da por peores en acierto.
+        assert.ok(finest.includes(best.run_id), context);
+        if (reason === "betterScore") assert.ok(!finest.includes(other.run_id), context);
+        if (["fasterSame", "tie"].includes(reason)) assert.ok(finest.includes(other.run_id), context);
         if (reason === "tie") assert.ok(quantBits(best.quant) < quantBits(other.quant), context);
       }
   assert.equal(seen.size, 5);

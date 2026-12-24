@@ -54,7 +54,7 @@ export const es = {
   context: {
     name: "Memoria de conversación (contexto)",
     short: "Cuánto texto puede tener en cuenta a la vez, sumando lo que envías y lo que responde.",
-    more: "Más contexto ocupa más memoria de la gráfica. En automático, InferBench elige el mayor que cabe.",
+    more: "Más contexto ocupa más memoria de la gráfica. En automático, InferBench elige el mayor que no frena al modelo.",
   },
   kv: {
     name: "Compresión de la memoria de conversación (KV cache)",
@@ -192,7 +192,7 @@ export const en = {
   context: {
     name: "Conversation memory (context)",
     short: "How much text it can take into account at once, counting what you send and what it answers.",
-    more: "More context takes more graphics memory. On automatic, InferBench picks the largest that fits.",
+    more: "More context takes more graphics memory. On automatic, InferBench picks the largest that doesn't slow the model down.",
   },
   kv: {
     name: "Conversation memory compression (KV cache)",

@@ -122,6 +122,10 @@ DEFAULT_BASE_URLS: dict[str, str] = {
 
 API_ENGINES = {"openai", "anthropic", "openrouter", "nvidia"}
 
+# Rechazan la petición si entrada + `max_tokens` no caben en el contexto. llama.cpp y Ollama
+# generan hasta llenarlo: recortarles el tope solo cortaría respuestas que sí cabían.
+STRICT_CONTEXT_ENGINES = {"vllm", "sglang", "tgi"}
+
 # En las APIs no hay un modo común de apagarlo (los Claude y GPT actuales contestan 400), y lo
 # que razonan cuenta dentro del tope de tokens: se les deja sitio aparte de la respuesta.
 API_THINKING_TOKENS = 2048
@@ -196,17 +200,31 @@ def supports_vision(engine: str, model: Model | None, local_path: str | None = N
 SECRETOS = {"api_key": True, "judge": {"api_key"}}
 
 
+def _tokens_estimados(text: str) -> int:
+    """Tokens de `text` tirando por alto, sin cargar el tokenizador del modelo.
+
+    Cada cifra y cada signo cuenta uno, y las palabras uno por cada cinco letras: dividir los
+    caracteres por un número fijo se quedaba corto en las tablas y se pasaba en los textos.
+    """
+    palabras = sum((len(w) + 4) // 5 for w in re.findall(r"[^\W\d_]+", text))
+    return palabras + len(re.findall(r"\d|_|[^\w\s]|\n", text))
+
+
 def _hueco(prompt: Prompt, ctx: Any) -> int:
     """Tokens que quedan en un contexto de `ctx` para contestar a `prompt`.
 
-    vLLM, SGLang y TGI rechazan la petición entera si entrada + `max_tokens` no caben, y su
-    contexto por defecto (4096) es menor que el tope de un problema con desarrollo.
+    Para `STRICT_CONTEXT_ENGINES`, cuyo contexto por defecto (4096) es menor que el tope de
+    un problema con desarrollo.
     """
-    if not isinstance(ctx, int) or ctx <= 0:
+    try:
+        ctx = int(ctx or 0)
+    except (TypeError, ValueError):
+        ctx = 0
+    if ctx <= 0:
         return sys.maxsize
-    # Unos 3 caracteres por token, por lo bajo; una imagen ronda los 1000.
-    entrada = (len(prompt.system) + len(_prompt_user_text(prompt))) // 3
-    return max(16, ctx - entrada - 64 - (1000 if prompt.image else 0))
+    entrada = _tokens_estimados(f"{prompt.system}\n{_prompt_user_text(prompt)}")
+    # 128 para la plantilla de chat y el error de la estimación; una imagen ronda los 1000.
+    return max(16, ctx - entrada - 128 - (1000 if prompt.image else 0))
 
 
 class BenchmarkRequest(BaseModel):
@@ -1393,7 +1411,8 @@ class BenchmarkRunner:
             tope = sampling.get("max_tokens") or prompt.target_tokens
             if speed_only:
                 tope = min(tope, SPEED_PASS_TOKENS)
-            tope = min(tope, _hueco(prompt, (self.resolved_opts or {}).get("contextLen")))
+            if self.req.engine in STRICT_CONTEXT_ENGINES:
+                tope = min(tope, _hueco(prompt, (self.resolved_opts or {}).get("contextLen")))
             sampling = {**sampling, "max_tokens": tope}
         args = (self.base_url, model_for_engine, prompt, sampling, headers, self._client)
         if self.req.engine == "anthropic":

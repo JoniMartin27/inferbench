@@ -6,6 +6,8 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 
+import pytest
+
 from core.benchmark import BenchmarkRequest, BenchmarkRunner, ResultPayload, get_prompt
 from core.model_manager import _quants_from_filenames
 
@@ -258,19 +260,65 @@ def test_las_pasadas_de_velocidad_se_cortan_antes(monkeypatch):
     assert vistos == [largo.target_tokens, b.SPEED_PASS_TOKENS, corto.target_tokens]
 
 
-def test_el_tope_cabe_en_el_contexto_por_defecto_de_los_motores_docker():
-    # vLLM rechaza con un 400 lo que no cabe: la pregunta se quedaba sin nota.
-    from core.bench.prompts import _prompt_user_text, load_prompts
+# Entrada real (sistema + enunciado), contada con `llama-tokenize`: el que más gasta de Qwen2.5,
+# Llama 3.2, Phi-3.5, Gemma 2, Ministral 3, TinyLlama y SmolLM2.
+TOKENS_REALES = {
+    "code-debug": 354,
+    "code-hard": 167,
+    "error-finding": 504,
+    "json-nested": 499,
+    "logic-grid": 395,
+    "math-multistep": 383,
+    "policy-rules": 636,
+    "scheduling": 415,
+    "state-tracking": 459,
+    "summary": 162,
+    "table-analysis": 583,
+    "tool-calling": 427,
+    "long-context": 4969,
+    "long-context-multihop": 6093,
+    "long-context-updates": 6092,
+}
+PLANTILLA = 40  # lo que añade la plantilla de chat
+
+
+@pytest.mark.parametrize("pid", TOKENS_REALES)
+def test_el_tope_cabe_en_el_contexto_de_los_motores_que_rechazan(pid):
+    # SGLang rechaza lo que no cabe: la pregunta se quedaba sin nota.
     from core.benchmark import _hueco
 
-    for p in load_prompts():
-        entrada = (len(p.system) + len(_prompt_user_text(p))) // 3
-        assert _hueco(p, None) > p.target_tokens
-        if p.context_file:
-            continue  # la entrada ya no cabe en 4096: hace falta elegir más contexto
-        tope = min(p.target_tokens, _hueco(p, 4096))
-        assert entrada + tope <= 4096, p.id
-        assert tope >= min(p.target_tokens, 2000), p.id
+    p = get_prompt(pid)
+    entrada = TOKENS_REALES[pid] + PLANTILLA
+    ctx = 8192 if p.context_file else 4096  # los textos largos no caben en 4096
+    tope = min(p.target_tokens, _hueco(p, ctx))
+    assert entrada + tope <= ctx
+    # Y sin pasarse de prudente: la respuesta tiene sitio.
+    assert tope >= min(p.target_tokens, 1900)
+    assert _hueco(p, None) > p.target_tokens
+    assert _hueco(p, str(ctx)) == _hueco(p, ctx)
+
+
+@pytest.mark.parametrize(
+    ("motor", "recorta"),
+    [("vllm", True), ("sglang", True), ("tgi", True), ("llamacpp", False), ("ollama", False)],
+)
+def test_solo_se_recorta_a_los_motores_que_rechazan(monkeypatch, motor, recorta):
+    import core.benchmark as b
+
+    vistos = []
+
+    async def _stream(base_url, model, prompt, sampling, *a):
+        vistos.append(sampling["max_tokens"])
+        yield ("first_token", "hola")
+        yield ("done", None)
+
+    monkeypatch.setattr(b, "_stream_openai_chat", _stream)
+    runner = _runner_con_respuesta("chat", "")
+    runner.req.engine = motor
+    runner.resolved_opts = {"contextLen": 4096}
+    p = get_prompt("logic-grid")
+    asyncio.run(BenchmarkRunner._one_pass(runner, p, {}, "m", measure=True))
+    assert (vistos[0] < p.target_tokens) is recorta
 
 
 def test_una_respuesta_cortada_lo_dice():

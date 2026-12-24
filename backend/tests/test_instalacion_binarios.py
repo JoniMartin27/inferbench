@@ -384,6 +384,43 @@ async def test_una_instalacion_buena_sin_marcador_no_se_vuelve_a_bajar(gh, maqui
     assert gh.bajados == []
 
 
+async def test_solo_se_actualiza_si_el_modelo_pide_una_build_mas_nueva(gh, maquina):
+    maquina("Windows")
+    gh.release("b100", _ASSETS_LLAMA)
+    await bm.install_llamacpp()
+    assert bm.llamacpp_build() == 100
+    gh.releases.clear()
+    gh.release("b200", _ASSETS_LLAMA)
+    for pedida in (None, 99, 100):
+        assert bm.llamacpp_ready(pedida)
+        await bm.install_llamacpp(min_build=pedida)
+    assert len(gh.bajados) == 1
+    assert not bm.llamacpp_ready(101)
+    await bm.install_llamacpp(min_build=101)
+    assert bm.llamacpp_build() == 200 and bm.llamacpp_ready(101)
+
+
+@pytest.mark.parametrize(
+    ("salida", "build"),
+    [
+        (b"version: 9090 (5757c4dcb)\nbuilt with", 9090),
+        (b"version: 1.2.0-dev (build 13683, commit d5805a310)\nbuilt with", 13683),
+        (b"version: 1.2.0 (propia)", None),
+    ],
+)
+async def test_sin_marcador_la_build_se_le_pregunta_al_binario(
+    maquina, gh, monkeypatch, salida, build
+):
+    maquina("Windows")
+    bm._llamacpp_dir().mkdir(parents=True)
+    bm.llamacpp_binary_path().write_bytes(b"viejo")
+    r = types.SimpleNamespace(stdout=b"", stderr=salida)
+    monkeypatch.setattr(bm.subprocess, "run", lambda *a, **k: r)
+    assert bm.llamacpp_build() == build
+    # Si no se sabe, es una compilación del usuario: no se le pisa.
+    assert bm.llamacpp_ready(9222) is (build != 9090)
+
+
 async def test_dos_instalaciones_a_la_vez_bajan_una_sola_vez(gh, maquina):
     maquina("Windows")
     gh.release("b1", _ASSETS_LLAMA)

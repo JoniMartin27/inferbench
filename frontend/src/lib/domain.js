@@ -73,10 +73,10 @@ export const ENGINES = {
   vllm: { name: "vLLM", group: "docker", source: "hf_repo", speculative: true },
   sglang: { name: "SGLang", group: "docker", source: "hf_repo", speculative: true },
   tgi: { name: "HF TGI", group: "docker", source: "hf_repo" },
-  openai: { name: "OpenAI", group: "cloud", key: "openai", modelExample: "gpt-4o-mini" },
-  anthropic: { name: "Anthropic", group: "cloud", key: "anthropic", modelExample: "claude-haiku-4-5" },
-  openrouter: { name: "OpenRouter", group: "cloud", key: "openrouter", modelExample: "meta-llama/llama-3.3-70b-instruct" },
-  nvidia: { name: "NVIDIA NIM", group: "cloud", key: "nvidia", modelExample: "meta/llama-3.1-8b-instruct" },
+  openai: { name: "OpenAI", group: "cloud", key: "openai", modelExample: "gpt-6-luna" },
+  anthropic: { name: "Anthropic", group: "cloud", key: "anthropic", modelExample: "claude-haiku-5-5" },
+  openrouter: { name: "OpenRouter", group: "cloud", key: "openrouter", modelExample: "qwen/qwen3.8-27b" },
+  nvidia: { name: "NVIDIA NIM", group: "cloud", key: "nvidia", modelExample: "nvidia/nemotron-3.5-lightning-30b-a3b" },
 };
 export const ENGINE_GROUPS = ["recommended", "external", "docker", "cloud"];
 

@@ -84,9 +84,9 @@ Coge el instalador para tu sistema desde la [**página de Releases**](https://gi
 - **Modo nativo (sin Docker)** para llama.cpp: descarga release pre-compilada de GitHub (auto-detecta CUDA, descarga también las DLLs del runtime)
 - **Modo Docker** disponible para cualquier motor que lo requiera
 - **Detección automática de hardware**: CPU, RAM, GPU (NVIDIA via NVML, AMD via rocm-smi, Apple Silicon via system_profiler). Cacheada para que el listado de compatibilidad sea instantáneo (~4 ms para todo el catálogo)
-- **Catálogo de 126 modelos** con auto-descarga GGUF desde HF, todos verificados contra HuggingFace (incluye visión, código, reasoning, MoE y difusión de imagen). Ver [Catálogo](#catálogo-de-modelos-con-auto-descarga)
+- **Catálogo de 211 modelos** con auto-descarga GGUF desde HF, todos verificados contra HuggingFace (incluye visión, código, reasoning, MoE y difusión de imagen). Ver [Catálogo](#catálogo-de-modelos-con-auto-descarga)
 - **Escaneo de GGUFs locales**: detecta modelos de LM Studio, Ollama, HF cache, etc., con cuenta de parámetros real leída de la metadata GGUF (independiente del quant)
-- **Visión real (multimodal)**: para modelos de visión (Qwen2-VL, Qwen2.5-VL, MiniCPM-V) descarga el `mmproj`, arranca llama-server con `--mmproj` y benchmarkea un prompt con **imagen real** vía la API de visión OpenAI-compatible. También en **APIs** (gpt-4o, claude) y motores **Docker** (vLLM sirve el modelo de visión) — aunque vLLM con un modelo de visión necesita bastante VRAM (un 2B no entra holgado en 8 GB; en local, llama.cpp es la ruta fiable a poca VRAM)
+- **Visión real (multimodal)**: para modelos de visión (Qwen3-VL, Qwen 3.5, Gemma 4, LFM2.5-VL, MiniCPM-V…) descarga el `mmproj`, arranca llama-server con `--mmproj` y benchmarkea un prompt con **imagen real** vía la API de visión OpenAI-compatible. También en **APIs** (GPT, Claude) y motores **Docker** (vLLM sirve el modelo de visión) — aunque vLLM con un modelo de visión necesita bastante VRAM (un 2B no entra holgado en 8 GB; en local, llama.cpp es la ruta fiable a poca VRAM)
 - **Optimizador**: dado tu hardware + modelo + motor, calcula la mejor cuantización, KV-cache, contexto máximo, MoE offload, flags
 - **Compresión de KV-cache explicada**: 5 presets (Calidad→Extremo) con qué hace / en qué afecta / qué permite, + tabla de los **modelos más potentes que caben con cada compresión** para tu hardware (Modelos → El más grande que cabe)
 - **Evaluación de calidad en 3 modos**: scorer offline basado en referencia (sin GPU/API, corre en cualquier PC), LLM-judge con el motor local, o LLM-judge por API externa. Ver [Calidad](#evaluación-de-calidad)
@@ -285,19 +285,25 @@ Por defecto, basadas en `core/optimizer.py`:
 
 ## Catálogo de modelos con auto-descarga
 
-`backend/data/models.json` lista **126 modelos** (124 de texto + 2 de imagen por difusión). Los que tienen `hf_gguf` configurado se auto-descargan desde Hugging Face. Cubre, entre otros:
+`backend/data/models.json` lista **211 modelos** (209 de texto + 2 de imagen por difusión), hasta diciembre de 2026. Los que tienen `hf_gguf` configurado se auto-descargan desde Hugging Face. Cubre, entre otros:
 
 - **Llama** 3 / 3.1 / 3.2 / 3.3 (1B → 70B), Nemotron, Hermes, Tulu, Dolphin
-- **Qwen** 2.5 / 3 (0.5B → 72B), Coder, Math, **QwQ 32B** (reasoning), MoE 30B-A3B
-- **Gemma** 2 y **Gemma 3** (1B → 27B)
-- **Mistral** 7B, Nemo, Small 3/3.1 24B, Ministral, Codestral, **Mixtral** (MoE)
-- **Phi** 2 / 3 / 3.5 / 4 (+ mini, + MoE)
+- **Qwen** 2.5 / 3 / 3.5 / 3.6 / 3.8 / 4 (0.5B → 235B), Coder, Math, **QwQ 32B** (reasoning), MoE
+- **Gemma** 2, 3, 3n y **Gemma 4** (270M → 31B)
+- **gpt-oss** 20B y 120B
+- **Mistral** 7B, Nemo, Small 3 → 4, Medium 3.5, Ministral 3, Devstral, Magistral, Codestral, **Mixtral** (MoE)
+- **Phi** 2 / 3 / 3.5 / 4 (+ mini, + MoE, + reasoning)
+- **Nemotron** 3 y 3.5, **Granite** 3 → 4.2 (IBM), **LFM** 2.5 y 3 (Liquid AI)
 - **DeepSeek** R1 distills, Coder, Coder-V2-Lite (MoE)
-- **Visión**: Qwen2-VL, Qwen2.5-VL, MiniCPM-V
+- **Visión**: Qwen2-VL → Qwen3-VL, Qwen 3.5 y posteriores, Gemma 4, LFM-VL, GLM-4.6V, MiniCPM-V
 - **Código**: Code Llama, CodeGemma, StarCoder2, Yi-Coder, OpenCoder, Stable Code
-- **Más**: Granite (IBM), Falcon3, GLM-4, EXAONE, InternLM, OLMo, Aya/Command-R (Cohere), SmolLM2, SOLAR, Zephyr…
+- **Más**: GLM 4 → 4.7, OLMo 2 → 3.1, SmolLM 2 y 3, Falcon3, EXAONE, InternLM, Aya/Command-R (Cohere), Hy4, Ornith, Seed-OSS, SOLAR, Zephyr…
 
-> **Sin datos inventados.** Cada entrada se verifica contra HuggingFace antes de añadirse: el repo GGUF existe, el `file_template` se deriva de los archivos reales publicados y se comprueba que el `Q4_K_M` resuelve. La herramienta está en `backend/scripts/` (`verify_models.py` + `merge_models.py`); ejecútala para ampliar el catálogo de forma segura. Los modelos enormes partidos en **shards** (`-00001-of-000NN.gguf`, p.ej. DeepSeek-V3, Llama 4 70B+) también se soportan: el catálogo marca `hf_gguf.multipart` y la descarga junta todos los shards (llama.cpp carga las hermanas del mismo directorio).
+Cada modelo lleva la versión mínima de llama.cpp que necesita (`min_llamacpp`): si la instalada es anterior, se actualiza sola antes de arrancarlo. Las recomendaciones ponen primero los publicados en el último año.
+
+Muchos modelos actuales razonan antes de contestar. En las pruebas con motores locales se les pide que no lo hagan, para que los tokens de cada pregunta sean de la respuesta; en las APIs se les deja sitio aparte. Conversar (`/use`) no lo toca.
+
+> **Sin datos inventados.** Cada entrada se verifica contra HuggingFace antes de añadirse: el repo GGUF existe, el `file_template` se deriva de los archivos reales publicados y se comprueba que el `Q4_K_M` resuelve. La herramienta está en `backend/scripts/` (`verify_models.py` + `merge_models.py` + `enrich_dates.py`); ejecútala para ampliar el catálogo de forma segura. Los modelos enormes partidos en **shards** (`-00001-of-000NN.gguf`, p.ej. DeepSeek-V3, Llama 4 70B+) también se soportan: el catálogo marca `hf_gguf.multipart` y la descarga junta todos los shards (llama.cpp carga las hermanas del mismo directorio).
 
 ---
 
@@ -453,7 +459,8 @@ inferbench/
 │   │   └── models_catalog.py
 │   ├── scripts/
 │   │   ├── verify_models.py   # verifica repos GGUF contra HF y deriva metadata
-│   │   └── merge_models.py    # valida y fusiona modelos nuevos en el catálogo
+│   │   ├── merge_models.py    # valida y fusiona modelos nuevos en el catálogo
+│   │   └── enrich_dates.py    # fecha de publicación de cada modelo
 │   ├── engines/
 │   │   ├── base.py            # Engine ABC (native + docker)
 │   │   ├── llamacpp.py
@@ -548,7 +555,7 @@ La nota de calidad (0-100) tiene varios modos (TTFT y tok/s siempre son medidas 
 | **Checklist de atributos** · *visión y hechos* | El prompt define grupos de sinónimos (el ground-truth: formas, colores, conteo…); la nota es la fracción de atributos que aparecen en la respuesta. Casa por límite de palabra + prefijo (acepta morfología, pero "500" no cuenta dentro de "1500"). Robusto a acentos y bilingüe (ES/EN). Sin red | **Visión** (mide si el modelo *vio* bien la imagen) y cualquier tarea con hechos verificables (`reasoning`, `summary`, `chat`, `vision-*`) |
 | **Ejecución de código** · *tareas de código* | **Ejecuta** el código generado contra casos de prueba reales (estilo HumanEval) en un subproceso aislado con sandbox (`python -I`, cwd temporal, timeout, rlimits, sin red, sin syscalls destructivas). La nota es el % de casos que pasan. Mide si el código FUNCIONA, no su parecido textual | Tareas de código (`code`). Activado por defecto; `INFERBENCH_CODE_EXEC=0` lo desactiva (omite el prompt, no puntúa 0) |
 | **LLM-judge (motor local)** | El propio motor puntúa sus respuestas (rúbrica 0-100) | Fiable solo con modelos capaces (**≥7-8B**); los pequeños (1-3B) colapsan a 0. Juez = modelo evaluado (sesgo) |
-| **LLM-judge (API externa)** | Un modelo cloud OpenAI-compatible (p.ej. `gpt-4o-mini`) juzga | Lo **más fiable e imparcial**; requiere API key |
+| **LLM-judge (API externa)** | Un modelo cloud OpenAI-compatible (p.ej. `gpt-6-luna`) juzga | Lo **más fiable e imparcial**; requiere API key |
 
 El default es offline a propósito para que funcione en máquinas sin GPU ni API. Los prompts con `keywords` usan el checklist automáticamente (no lo sustituye el LLM-judge, que no ve la imagen). El LLM-judge es la mejora opcional para juicio fiable de tareas abiertas de texto.
 
@@ -648,11 +655,11 @@ instalaciones donde quedaron mal marcadas.
 | **Bonus** | **Auto-descarga GGUF desde HuggingFace** | ✅ |
 | **Bonus** | **Sweep multi-quant** + **comparación side-by-side** | ✅ |
 | **Bonus** | **Stop mid-run** | ✅ |
-| **Bonus** | **Catálogo de 126 modelos** verificados contra HF + tooling de ampliación | ✅ |
+| **Bonus** | **Catálogo de 211 modelos** verificados contra HF + tooling de ampliación | ✅ |
 | **Bonus** | **Params reales** de GGUFs locales desde metadata (independiente del quant) | ✅ |
 | **Bonus** | **Compresión KV explicada** + tabla de modelos más potentes por compresión | ✅ |
 | **Bonus** | **Calidad offline basada en referencia** + **LLM-judge** (local / API) | ✅ |
-| **Bonus** | **KV-cache exacta** desde metadata (`n_head_kv`/`head_dim`, capta GQA/MQA) en 123/124 modelos de texto del catálogo | ✅ |
+| **Bonus** | **KV-cache exacta** desde metadata (capta GQA/MQA, capas híbridas y ventana deslizante) en 209/209 modelos de texto del catálogo | ✅ |
 | **Bonus** | **Visión real (multimodal)**: descarga `mmproj`, `--mmproj` en llama-server y prompt con imagen real | ✅ |
 | **Bonus** | **Modo Serve / MCP**: sirve un modelo cuantizado óptimo de forma residente y lo expone por MCP (stdio + HTTP) a Claude Desktop / Cursor | ✅ |
 | **Bonus** | **Generación de imagen** local vía stable-diffusion.cpp: sirve un modelo de imagen y genera (`POST /api/serve/generate` + tool MCP `generate_image`) | ✅ |
@@ -662,7 +669,7 @@ instalaciones donde quedaron mal marcadas.
 ## Pendientes / siguientes pasos
 
 - Más cobertura de tests (`backend/tests/` cubre `compat`, `optimizer`, `quality`, `gguf_reader`, `multimodal`, `security`, `api`, `gpu_safety`, `keys`, `lookspan`, `multipart`, `speculative`, `benchmark_rigor`, `serve`, `mcp`, `image_serve`)
-- Soporte de visión en motores Docker (vLLM/SGLang) y multimodal por API (gpt-4o); hoy la visión real corre en `llamacpp` nativo
+- Soporte de visión en motores Docker (vLLM/SGLang) y multimodal por API; hoy la visión real corre en `llamacpp` nativo
 - **Generación de vídeo** (fase 2): stable-diffusion.cpp ya soporta Wan2.1/Wan2.2 y LTX; falta integrarlo (hoy solo imagen). Y métricas de generación en el modo Benchmark
 - Implementar `cache-reuse`, `--prio-batch` y resto de flags de tuning de llama.cpp
 

@@ -104,6 +104,12 @@ test("filtrar, contar lo escondido y apartar los de imagen", () => {
     filterCatalog(rows, { ...DEFAULT_FILTERS, sort: "largest", all: true }, label).text.map((r) => r.model.id),
     ["huge", "slow", "fits"],
   );
+  const dated = rows.map((r) => ({ ...r, model: { ...r.model, released: { fits: "2025-09", slow: "2026-02" }[r.model.id] } }));
+  assert.deepEqual(
+    filterCatalog(dated, { ...DEFAULT_FILTERS, sort: "newest", all: true }, label).text.map((r) => r.model.id),
+    ["slow", "fits", "huge"],
+    "sin fecha, al final",
+  );
   assert.deepEqual(groupByVerdict(found.text).map((g) => [g.status, g.rows.length]), [["ok", 1], ["partial", 1]]);
 });
 

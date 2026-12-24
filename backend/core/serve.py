@@ -332,8 +332,12 @@ class ServeManager:
                 self.progress = evt.get("pct")
                 self.message = f"Binary: {evt.get('phase', 'downloading')}"
 
-            if not binary_manager.llamacpp_fully_installed():
-                await binary_manager.install_llamacpp(progress=bin_progress)
+            build = model.min_llamacpp
+            if not await asyncio.to_thread(binary_manager.llamacpp_ready, build):
+                if binary_manager.llamacpp_fully_installed():
+                    # Windows no deja sustituir un ejecutable en marcha.
+                    await self._clear_gpu()
+                await binary_manager.install_llamacpp(progress=bin_progress, min_build=build)
             binary = binary_manager.llamacpp_binary_path()
 
             # 2. GGUF del modelo (auto-descarga desde HF). Idempotente vía caché.

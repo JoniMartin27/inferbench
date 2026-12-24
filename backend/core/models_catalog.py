@@ -74,6 +74,7 @@ class Model(BaseModel):
     size_base_gb: float  # tamaño sin cuantizar (~ FP16) en GB
     max_ctx: int
     license: str = ""
+    released: str | None = None  # AAAA-MM en que se publicó en HF (scripts/enrich_dates.py)
     tags: list[str] = []
     # Modalidad de salida del modelo. "text" = LLM (default; el resto de campos asumen
     # texto). "image" = generación de imagen vía stable-diffusion.cpp. "video" = reservado
@@ -86,6 +87,12 @@ class Model(BaseModel):
     n_head: int | None = None  # cabezas de atención (query)
     n_head_kv: int | None = None  # cabezas de KV (GQA/MQA); fija el tamaño de KV-cache
     head_dim: int | None = None  # dimensión por cabeza (para KV-cache exacta)
+    # Bytes de KV-cache f16 por token, sumando solo las capas que la guardan
+    # (gguf_reader.kv_bytes_per_token). Si está, manda sobre las tres dimensiones de arriba.
+    kv_bytes: int | None = None
+    # Build de llama.cpp con la que se hizo su GGUF. Una instalada anterior puede no conocer la
+    # arquitectura: antes de arrancar se actualiza (binary_manager.install_llamacpp).
+    min_llamacpp: int | None = None
     image: ImageSpec | None = None  # defaults de generación (solo modality="image")
 
     @property
@@ -103,6 +110,12 @@ class Model(BaseModel):
 def load_models() -> list[Model]:
     raw = json.loads(DATA_FILE.read_text(encoding="utf-8"))
     return [Model.model_validate(m) for m in raw]
+
+
+def recent_since() -> str:
+    """AAAA-MM desde el que un modelo es reciente: un año antes del más nuevo del catálogo."""
+    ultimo = max(m.released or "" for m in load_models())
+    return f"{int(ultimo[:4]) - 1}{ultimo[4:]}"
 
 
 def get_model(model_id: str) -> Model | None:

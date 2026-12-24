@@ -252,6 +252,10 @@ def _exact_kv_per_token_mb_f16(model: Model) -> float | None:
     Duck-typed con getattr → sirve para Model del catálogo y para cualquier objeto
     con n_layer/n_head_kv/head_dim (p.ej. un GGUF local).
     """
+    # Híbridos, ventana deslizante…: no todas las capas guardan KV. Ya viene sumada.
+    kv_bytes = getattr(model, "kv_bytes", None)
+    if kv_bytes:
+        return kv_bytes / (1024 * 1024)
     n_layer = getattr(model, "n_layer", None)
     n_head_kv = getattr(model, "n_head_kv", None)
     head_dim = getattr(model, "head_dim", None)

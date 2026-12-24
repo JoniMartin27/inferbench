@@ -2,7 +2,7 @@
 import { useI18n } from "../../i18n/index.jsx";
 import { familyName } from "../../lib/catalog.js";
 import { isImageModel } from "../../lib/domain.js";
-import { NO_DATA, formatNumber, formatParams, tokensToWords } from "../../lib/format.js";
+import { NO_DATA, formatMonth, formatNumber, formatParams, tokensToWords } from "../../lib/format.js";
 import { isNonCommercial } from "../../lib/modelGuide.js";
 import { Facts, Section, Term, TextLink } from "../../ui/index.js";
 
@@ -23,6 +23,7 @@ export function FactsSection({ model }) {
         className="gap-x-12"
         items={[
           { label: t("models.facts.family"), value: familyName(model.family) },
+          { label: t("models.facts.released"), value: formatMonth(model.released, lang) },
           { label: <Term k="params" />, key: "params", value: formatParams(model.params_b, lang) },
           {
             label: t("models.facts.license"),

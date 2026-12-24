@@ -66,7 +66,7 @@ export function CatalogRow({ row, linkRef }) {
   );
 }
 
-// Lista con un tope: 126 filas seguidas esconden que hay más grupos debajo.
+// Lista con un tope: 200 filas seguidas esconden que hay más grupos debajo.
 function CappedList({ rows, label }) {
   const t = useT();
   const [open, setOpen] = useState(false);

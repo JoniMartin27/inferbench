@@ -43,6 +43,7 @@ _TIPOS_NUMERICOS = {
     GGUFType.INT64,
     GGUFType.FLOAT32,
     GGUFType.FLOAT64,
+    GGUFType.BOOL,  # `sliding_window_pattern`: qué capas usan ventana deslizante
 }
 
 # Ningún modelo se acerca a tantas capas; un array más largo no es un dato por capa.
@@ -180,6 +181,86 @@ def _cabezas_kv(meta: dict[str, Any], arch: str) -> int | None:
     return _entero(crudo or meta.get(f"{arch}.attention.head_count"))
 
 
+# Una capa de ventana deslizante no guarda más celdas que estas: la ventana por cada uno de
+# los 4 slots que abre llama-server, más un ubatch.
+_SLOTS = 4
+_UBATCH = 512
+# Contexto para el que se calcula lo que pesa esa capa «por token». Es el mínimo con el que se
+# planifica: con uno mayor la cuenta se pasa, nunca se queda corta.
+_CTX_REF = 4096
+
+
+def _por_capa(v: Any, n: int) -> list[int] | None:
+    """Un campo entero de la cabecera como lista de `n` capas, venga como venga."""
+    if isinstance(v, list):
+        return [int(x) for x in v[:n]] if len(v) >= n else None
+    return [v] * n if type(v) is int else None
+
+
+def kv_bytes_per_token(meta: dict[str, Any]) -> int | None:
+    """Bytes de KV-cache (f16) por token de contexto, contando solo las capas que la guardan.
+
+    En los modelos anteriores a 2026 son todas y salía `4·n_layer·n_head_kv·head_dim`. Los
+    híbridos la guardan en unas pocas (Qwen 3.5: 1 de cada 4; el resto es estado recurrente de
+    tamaño fijo), Gemma 4 comparte la de las últimas capas, y otros repasan las mismas capas
+    varias veces con una KV por pasada. MEDIDO en Qwen3.5-0.8B: 384 MiB para 32768 tokens,
+    que son 6 capas de 25. None si faltan datos.
+    """
+    arch = meta.get("general.architecture", "")
+
+    def campo(nombre: str) -> Any:
+        return meta.get(f"{arch}.{nombre}")
+
+    bloques = _entero(campo("block_count"))
+    cabezas_q = campo("attention.head_count")
+    if not bloques or not cabezas_q:
+        return None
+    # Las capas MTP van al final y solo se usan con decodificación especulativa.
+    n = bloques - (_entero(campo("nextn_predict_layers")) or 0)
+    kv = campo("attention.head_count_kv")
+    cabezas = _por_capa(cabezas_q if kv is None else kv, n)
+    if not cabezas:
+        return None
+
+    n_embd = _entero(campo("embedding_length"))
+    q = max(cabezas_q) if isinstance(cabezas_q, list) else cabezas_q
+    por_defecto = n_embd // q if n_embd and q else None
+    k_dim = _entero(campo("attention.key_length")) or por_defecto
+    v_dim = _entero(campo("attention.value_length")) or k_dim
+    if not k_dim or not v_dim:
+        return None
+    dim = k_dim + v_dim
+    dim_swa = (_entero(campo("attention.key_length_swa")) or k_dim) + (
+        _entero(campo("attention.value_length_swa")) or v_dim
+    )
+
+    recurrentes = campo("attention.recurrent_layers")
+    intervalo = _entero(campo("full_attention_interval"))
+    con_kv = n - (_entero(campo("attention.shared_kv_layers")) or 0)
+    ventana = _entero(campo("attention.sliding_window"))
+    patron = campo("attention.sliding_window_pattern")
+    peso_swa = min(1.0, (_SLOTS * ventana + _UBATCH) / _CTX_REF) if ventana else 1.0
+    vueltas = _entero(campo("num_loops")) or 1
+    bucle = range(_entero(campo("loop.start")) or 0, _entero(campo("loop.end")) or 0)
+
+    total = 0.0
+    for i in range(con_kv):
+        if isinstance(recurrentes, list) and i < len(recurrentes):
+            if recurrentes[i]:
+                continue
+        elif intervalo and (i + 1) % intervalo:
+            continue
+        # Solo se descuenta la ventana si la cabecera dice qué capas la usan.
+        if isinstance(patron, list):
+            es_swa = i < len(patron) and bool(patron[i])
+        else:
+            es_swa = type(patron) is int and patron > 0 and (i + 1) % patron != 0
+        capa = 2 * cabezas[i] * (dim_swa if es_swa else dim)
+        capa *= peso_swa if es_swa else 1.0
+        total += capa * ((_entero(campo("loop.count")) or 1) if i in bucle else vueltas)
+    return math.ceil(total) or None
+
+
 def _parse_size_label(sl: Any) -> float | None:
     """'1B'→1e9, '1.5B'→1.5e9, '360M'→360e6. Devuelve None para formatos MoE ('8x7B')."""
     if not isinstance(sl, str):
@@ -264,6 +345,7 @@ def summarize(meta: dict[str, Any]) -> dict[str, Any]:
         "n_head_kv": n_head_kv,
         "n_embd": n_embd,
         "head_dim": head_dim,
+        "kv_bytes": kv_bytes_per_token(meta),
         "context_length": ctx,
         "file_type": quant_v,
     }

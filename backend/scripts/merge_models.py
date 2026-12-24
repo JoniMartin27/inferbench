@@ -49,9 +49,16 @@ new = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 existing = json.loads(MODELS.read_text(encoding="utf-8"))
 existing_ids = {m["id"] for m in existing}
 
-added, skipped, errors = [], [], []
+added, skipped, completed, errors = [], [], [], []
 for m in new:
     if m["id"] in existing_ids:
+        i = next(i for i, e in enumerate(existing) if e["id"] == m["id"])
+        # Los que estaban en el catálogo sin fichero que descargar se completan.
+        if m.get("hf_gguf") and not existing[i].get("hf_gguf"):
+            Model.model_validate(m)
+            existing[i] = {**existing[i], **m}
+            completed.append(m["id"])
+            continue
         skipped.append(m["id"])
         continue
     if m["id"] in DROP:
@@ -63,7 +70,7 @@ for m in new:
     if not m.get("n_layer") and m["id"] in NLAYER_FIX:
         m["n_layer"] = NLAYER_FIX[m["id"]]
     # tamaño base coherente con params si no se fijó
-    m["size_base_gb"] = round(m["params_b"] * 2, 1)
+    m.setdefault("size_base_gb", round(m["params_b"] * 2, 1))
     try:
         Model.model_validate(m)
     except Exception as e:
@@ -84,7 +91,8 @@ if no_layer:
 merged = existing + added
 MODELS.write_text(json.dumps(merged, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 print(
-    f"Añadidos: {len(added)} | Saltados (ya existían): {skipped} | Total catálogo: {len(merged)}",
+    f"Añadidos: {len(added)} | Completados: {completed} | "
+    f"Saltados (ya existían): {skipped} | Total catálogo: {len(merged)}",
     file=sys.stderr,
 )
 print(f"Nuevos ids: {[m['id'] for m in added]}", file=sys.stderr)

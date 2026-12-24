@@ -116,6 +116,8 @@ test("motivos de fallo conocidos", () => {
   assert.equal(failureOf('HTTP 401: "message": "You didn\'t provide an API key."'), "auth");
   assert.equal(failureOf("HTTP 400: model 'x' not found"), "model");
   assert.equal(failureOf("cancelado"), "cancelled");
+  assert.equal(failureOf("the model spent all its tokens thinking, with no answer"), "thinking");
+  assert.equal(failureOf("the model declined to answer"), "refused");
   assert.equal(failureOf("algo raro"), null);
 });
 

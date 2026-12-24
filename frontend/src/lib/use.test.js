@@ -76,6 +76,7 @@ test("fallos del chat", () => {
   assert.equal(chatFailure("The served engine is no longer running."), "gone");
   assert.equal(chatFailure('HTTP 502 /api/serve/chat: {"detail":"Could not reach the served engine: "}'), "timeout");
   assert.equal(chatFailure('{"detail":"Could not reach the served engine: All connection attempts failed"}'), "gone");
+  assert.equal(chatFailure("The model spent all its tokens thinking, with no answer. Raise max_tokens."), "thinking");
   assert.equal(chatFailure("otra cosa"), null);
 });
 

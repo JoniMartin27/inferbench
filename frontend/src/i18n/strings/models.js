@@ -36,6 +36,7 @@ export const es = {
   },
   sort: {
     recommended: "Los que mejor te van",
+    newest: "Más nuevo primero",
     largest: "Más grande primero",
     smallest: "Más ligero primero",
     name: "Nombre",
@@ -201,6 +202,7 @@ export const es = {
   facts: {
     title: "Datos del modelo",
     family: "Familia",
+    released: "Publicado",
     license: "Licencia",
     nonCommercial: "Sin uso comercial",
     context: "Memoria de conversación máxima",
@@ -311,6 +313,7 @@ export const en = {
   },
   sort: {
     recommended: "Best for you first",
+    newest: "Newest first",
     largest: "Largest first",
     smallest: "Lightest first",
     name: "Name",
@@ -476,6 +479,7 @@ export const en = {
   facts: {
     title: "Model details",
     family: "Family",
+    released: "Released",
     license: "Licence",
     nonCommercial: "No commercial use",
     context: "Maximum conversation memory",

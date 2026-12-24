@@ -103,6 +103,8 @@ export const weakSpots = (items) =>
 const FAILURES = [
   [/cancell?ed|cancelado/i, "cancelled"],
   [/connection attempts failed|connect|disconnected/i, "connection"],
+  [/tokens thinking/i, "thinking"],
+  [/declined to answer/i, "refused"],
   [/produced no tokens/i, "empty"],
   [/exceeds? the available context|context size/i, "context"],
   [/HTTP 401|HTTP 403|API key/i, "auth"],

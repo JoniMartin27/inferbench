@@ -14,13 +14,14 @@ import os
 import platform
 import re
 import shutil
+import subprocess
 import tarfile
 import threading
 import time
 import uuid
 import zipfile
 from pathlib import Path
-from typing import Awaitable, Callable
+from typing import Any, Awaitable, Callable
 from urllib.parse import urlparse
 
 import httpx
@@ -163,6 +164,59 @@ def llamacpp_installed() -> bool:
 def llamacpp_fully_installed() -> bool:
     """True si la instalación está completa (binario y, en CUDA, sus DLLs)."""
     return _install_complete(_llamacpp_dir(), _exe_name(), _llamacpp_variant_terms())
+
+
+_BUILDS: dict[tuple[str, int], int | None] = {}  # (exe, mtime) → build que dice --version
+
+
+def llamacpp_build() -> int | None:
+    """Número de build (bNNNNN) del llama.cpp instalado, o None si no se puede saber.
+
+    Sin marcador hay que preguntárselo al binario: lanza un proceso, no llamar en el bucle.
+    """
+    marker = _read_marker(_llamacpp_dir()) or {}
+    if m := re.fullmatch(r"b(\d+)", str(marker.get("release"))):
+        return int(m.group(1))
+    exe = llamacpp_binary_path()
+    try:
+        clave = (str(exe), exe.stat().st_mtime_ns)
+        if clave not in _BUILDS:
+            r = subprocess.run(
+                [str(exe), "--version"],
+                capture_output=True,
+                timeout=20,
+                cwd=str(exe.parent),
+                stdin=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            # Antes «version: 9090 (5757c4dcb)»; ahora «version: 1.2.0-dev (build 13683, …)».
+            m = re.search(rb"version: (?:.*\(build )?(\d+)[ ,]", r.stdout + r.stderr)
+            _BUILDS[clave] = int(m.group(1)) if m else None
+        return _BUILDS[clave]
+    except (OSError, subprocess.SubprocessError) as e:
+        logger.warning(f"No se pudo leer la versión de {exe}: {e}")
+        return None
+
+
+def llamacpp_own_cuda() -> bool:
+    """¿La compiló el usuario con CUDA donde solo sabemos bajar la de CPU (Linux)? No se cambia."""
+    return not _wants_cuda(_llamacpp_variant_terms()) and any(_llamacpp_dir().glob("*ggml-cuda*"))
+
+
+def llamacpp_ready(min_build: int | None = None) -> bool:
+    """¿Está completo y es al menos de esa build? Puede lanzar un proceso (llamacpp_build).
+
+    Si no se puede saber la versión se da por buena: será una compilación del usuario.
+    """
+    if not llamacpp_fully_installed():
+        return False
+    build = llamacpp_build() if min_build else None
+    if build is None or build >= (min_build or 0):
+        return True
+    if llamacpp_own_cuda():
+        logger.warning(f"llama.cpp b{build} es anterior a la b{min_build} que pide el modelo")
+        return True
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -507,8 +561,10 @@ async def _install_engine(
     label_prefix: str,
     progress: ProgressCb,
     cancel_event: asyncio.Event | None,
+    ready: Callable[[], bool],
+    before_swap: Callable[[], Awaitable[Any]] | None = None,
 ) -> Path:
-    """Instala un motor en `target` si no está completo ya. Devuelve la ruta al binario.
+    """Instala un motor en `target` si `ready` dice que hace falta. Devuelve la ruta al binario.
 
     Todo se prepara en un directorio temporal hermano y se mueve al final, así que un corte
     a medias nunca deja algo que parezca instalado.
@@ -518,7 +574,7 @@ async def _install_engine(
 
     async def install() -> Path:
         async with path_lock(target):
-            if _install_complete(target, exe.name, wanted):
+            if await asyncio.to_thread(ready):
                 return exe
             logger.info(f"Buscando release de {name}: opciones={term_options}")
             if progress:
@@ -543,6 +599,8 @@ async def _install_engine(
                         )
                 info = {"release": tag, "asset": main["name"], "wanted_cuda": _wants_cuda(wanted)}
                 await run_in_thread(_finish_staging, root, cudart_root, exe_names, info)
+                if before_swap:
+                    await before_swap()
                 await run_in_thread(_replace_dir, root, target, staging / "old")
             finally:
                 await asyncio.to_thread(shutil.rmtree, staging, ignore_errors=True)
@@ -554,9 +612,16 @@ async def _install_engine(
 
 
 async def install_llamacpp(
-    progress: ProgressCb = None, cancel_event: asyncio.Event | None = None
+    progress: ProgressCb = None,
+    cancel_event: asyncio.Event | None = None,
+    min_build: int | None = None,
+    before_swap: Callable[[], Awaitable[Any]] | None = None,
 ) -> Path:
-    """Descarga y extrae llama.cpp si no existe. Devuelve ruta al binario.
+    """Descarga y extrae llama.cpp si no existe, o si es anterior a `min_build`.
+
+    Solo se actualiza cuando un modelo lo pide: cambiar de motor entre dos mediciones las hace
+    menos comparables. Windows no deja sustituir un ejecutable en marcha: páralo en
+    `before_swap`, que corre con todo ya descargado. Si la descarga falla, sigue en pie.
 
     Para builds CUDA, descarga ADEMÁS el zip cudart con las DLLs del runtime CUDA.
     Sin esas DLLs, ggml-cuda.dll falla al cargar y el motor cae a CPU silenciosamente.
@@ -574,6 +639,8 @@ async def install_llamacpp(
         label_prefix="",
         progress=progress,
         cancel_event=cancel_event,
+        ready=lambda: llamacpp_ready(min_build),
+        before_swap=before_swap,
     )
 
 
@@ -679,6 +746,7 @@ async def install_stablediffusion(
         label_prefix="sd-",
         progress=progress,
         cancel_event=cancel_event,
+        ready=stablediffusion_fully_installed,
     )
 
 

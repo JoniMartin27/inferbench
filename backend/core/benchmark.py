@@ -24,11 +24,12 @@ import uuid
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, AsyncIterator
+from urllib.parse import urlparse
 
 import httpx
 import psutil
 from loguru import logger
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from . import (
     binary_manager,
@@ -59,6 +60,7 @@ from core.bench.prompts import (  # noqa: F401
     _image_data_url,
     _find_local_mmproj,
     _build_chat_body,
+    NO_THINKING,
     load_prompts,
     get_prompt,
 )
@@ -88,8 +90,6 @@ def _validate_base_url(url: str | None) -> None:
     """
     if url is None:
         return
-    from urllib.parse import urlparse
-
     host = (urlparse(url).hostname or "").lower()
     if host in _LOOPBACK_HOSTS or host in _ALLOWED_CLOUD_HOSTS:
         return
@@ -114,6 +114,14 @@ DEFAULT_BASE_URLS: dict[str, str] = {
 }
 
 API_ENGINES = {"openai", "anthropic", "openrouter", "nvidia"}
+
+# En las APIs no hay un modo común de apagarlo (los Claude y GPT actuales contestan 400), y lo
+# que razonan cuenta dentro del tope de tokens: se les deja sitio aparte de la respuesta.
+API_THINKING_TOKENS = 2048
+
+DEFAULT_SAMPLING = {"temperature": 0.7, "top_p": 0.95}
+# Sus modelos actuales solo admiten el muestreo de fábrica: con el nuestro contestan 400.
+FIXED_SAMPLING = {"openai", "anthropic"}
 
 
 def _check_docker_vram_budget(model: Model, quant: str, engine_id: str) -> None:
@@ -190,7 +198,7 @@ class BenchmarkRequest(BaseModel):
     keep_alive: bool = False  # si True, no detiene el motor al terminar
     base_url: str | None = None  # override manual (si auto=false)
     api_key: str | None = None
-    sampling: dict[str, Any] = Field(default_factory=lambda: {"temperature": 0.7, "top_p": 0.95})
+    sampling: dict[str, Any] = Field(default_factory=DEFAULT_SAMPLING.copy)
     engine_opts: dict[str, Any] = Field(default_factory=dict)
     notes: str = ""
     local_path: str | None = None  # ruta directa a un GGUF local (salta descarga HF)
@@ -252,6 +260,13 @@ class BenchmarkRequest(BaseModel):
         if isinstance(v, dict) and v.get("mode") == "api":
             _validate_base_url(v.get("base_url"))
         return v
+
+    @model_validator(mode="after")
+    def _quita_muestreo_por_defecto(self):
+        """Aquí, y no al enviar, para que el Historial guarde lo que se mandó de verdad."""
+        if self.engine in FIXED_SAMPLING:
+            self.sampling = {k: v for k, v in self.sampling.items() if DEFAULT_SAMPLING.get(k) != v}
+        return self
 
 
 class ResultPayload(BaseModel):
@@ -338,12 +353,20 @@ def _parse_judge_score(content: str) -> float | None:
     return None
 
 
+def _adapta_a_openai(base_url: str, body: dict[str, Any]) -> dict[str, Any]:
+    """OpenAI rechaza `max_tokens` en los modelos que razonan; el resto no conoce el nuevo."""
+    if urlparse(base_url).hostname == "api.openai.com":
+        body["max_completion_tokens"] = body.pop("max_tokens")
+    return body
+
+
 async def _llm_judge_score(
     prompt: Prompt,
     output: str,
     base_url: str,
     model: str,
     headers: dict[str, str],
+    engine: str = "",
 ) -> float | None:
     """Pide a un LLM-juez (endpoint OpenAI-compatible) que puntúe la respuesta 0-100.
 
@@ -355,10 +378,13 @@ async def _llm_judge_score(
     body = {
         "model": model,
         "messages": [{"role": "user", "content": _build_judge_user(prompt, output)}],
-        "max_tokens": 16,
-        "temperature": 0.0,
+        "max_tokens": 16 + (API_THINKING_TOKENS if engine in API_ENGINES else 0),
         "stream": False,
+        **NO_THINKING.get(engine, {}),
     }
+    if engine not in FIXED_SAMPLING:
+        body["temperature"] = 0.0
+    body = _adapta_a_openai(base_url, body)
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(90.0, connect=10.0)) as client:
             resp = await client.post(url, json=body, headers=headers)
@@ -391,9 +417,12 @@ async def _stream_openai_chat(
     sampling: dict[str, Any],
     headers: dict[str, str],
     client: httpx.AsyncClient,
+    extra: dict[str, Any] | None = None,
 ) -> AsyncIterator[tuple[str, Any]]:
     url = f"{base_url.rstrip('/')}/v1/chat/completions"
-    body = _build_chat_body(model_id_for_engine, prompt, sampling)
+    body = _adapta_a_openai(
+        base_url, {**(extra or {}), **_build_chat_body(model_id_for_engine, prompt, sampling)}
+    )
 
     first = True
     async with client.stream("POST", url, json=body, headers=headers) as resp:
@@ -413,8 +442,14 @@ async def _stream_openai_chat(
                     chunk = json.loads(payload)
                 except json.JSONDecodeError:
                     continue
-                delta = (chunk.get("choices") or [{}])[0].get("delta") or {}
+                choice = (chunk.get("choices") or [{}])[0]
+                delta = choice.get("delta") or {}
                 content = delta.get("content") or ""
+                # llama.cpp y SGLang lo llaman `reasoning_content`; vLLM y Ollama, `reasoning`.
+                # OpenAI no lo manda: se nota en que agota el tope sin haber escrito nada.
+                sin_sitio = first and not content and choice.get("finish_reason") == "length"
+                if delta.get("reasoning_content") or delta.get("reasoning") or sin_sitio:
+                    yield ("reasoning", None)
                 if content:
                     if first:
                         yield ("first_token", content)
@@ -447,7 +482,7 @@ def _build_anthropic_body(
         content = text
     body: dict[str, Any] = {
         "model": model_id,
-        "max_tokens": prompt.target_tokens,
+        "max_tokens": sampling.get("max_tokens", prompt.target_tokens),
         "messages": [{"role": "user", "content": content}],
         "stream": True,
     }
@@ -496,6 +531,12 @@ async def _stream_anthropic_chat(
                         first = False
                     else:
                         yield ("token", text)
+            elif etype == "message_delta":
+                motivo = (evt.get("delta") or {}).get("stop_reason")
+                if motivo == "refusal":
+                    raise RuntimeError("the model declined to answer")
+                if motivo == "max_tokens" and first:
+                    yield ("reasoning", None)
             elif etype == "error":
                 # Error a mitad de stream (rate limit, overloaded…). NO tragarlo:
                 # propagarlo para que el run se marque como error real, no como
@@ -511,6 +552,14 @@ async def _stream_anthropic_chat(
 def _opts_pedidas(engine_opts: dict[str, Any] | None) -> dict[str, Any]:
     """Opciones de motor que el usuario ha fijado, sin los huecos vacíos del formulario."""
     return {k: v for k, v in (engine_opts or {}).items() if v is not None and v != ""}
+
+
+def _ocupado_por_serve(loaded: dict[str, Any]) -> RuntimeError:
+    return RuntimeError(
+        f"llama.cpp is busy: the Serve tab is serving {loaded.get('model')} "
+        f"({loaded.get('quant')}). Stop it there before benchmarking another model "
+        f"or configuration."
+    )
 
 
 class BenchmarkRunner:
@@ -903,14 +952,25 @@ class BenchmarkRunner:
                 raise RuntimeError(f"Unknown model: {self.req.model}")
 
         # 1. Binario nativo + DLLs CUDA si aplica
-        # install_llamacpp es idempotente: descarga solo lo que falte (binario y/o cudart)
+        # install_llamacpp es idempotente: descarga solo lo que falte (binario y/o cudart), o
+        # una versión nueva si la instalada es anterior a la que pide el modelo.
         async def bin_progress(evt):
             await self.emit({"type": "engine.install", **evt})
 
-        if not binary_manager.llamacpp_fully_installed():
-            await self.emit({"type": "log", "level": "info", "text": "Preparing llama.cpp…"})
+        build = model.min_llamacpp
+        if not await asyncio.to_thread(binary_manager.llamacpp_ready, build):
+            text = "Preparing llama.cpp…"
+            if binary_manager.llamacpp_fully_installed():
+                text = f"{model.name} needs llama.cpp b{build} or newer: updating…"
+            loaded = native_runtime.get_loaded("llamacpp") or {}
+            if native_runtime.status("llamacpp").state == "running" and loaded.get("served"):
+                raise _ocupado_por_serve(loaded)
+            await self.emit({"type": "log", "level": "info", "text": text})
             await binary_manager.install_llamacpp(
-                progress=bin_progress, cancel_event=self.cancelled
+                progress=bin_progress,
+                cancel_event=self.cancelled,
+                min_build=build,
+                before_swap=lambda: asyncio.to_thread(native_runtime.stop, "llamacpp"),
             )
             await self.emit({"type": "log", "level": "success", "text": "Binary ready"})
         binary = binary_manager.llamacpp_binary_path()
@@ -1018,6 +1078,7 @@ class BenchmarkRunner:
             n_head=meta.get("n_head"),
             n_head_kv=meta.get("n_head_kv"),
             head_dim=meta.get("head_dim"),
+            kv_bytes=meta.get("kv_bytes"),
         )
 
     async def _ensure_mmproj(self, model: Model) -> Path | None:
@@ -1088,11 +1149,7 @@ class BenchmarkRunner:
                 servido.get(k) == v for k, v in opts.items()
             )
             if not same_model:
-                raise RuntimeError(
-                    f"llama.cpp is busy: the Serve tab is serving {loaded.get('model')} "
-                    f"({loaded.get('quant')}). Stop it there before benchmarking another model "
-                    f"or configuration."
-                )
+                raise _ocupado_por_serve(loaded)
         if st.state == "running" and not same_model:
             await self.emit(
                 {
@@ -1136,7 +1193,7 @@ class BenchmarkRunner:
             ctx_pedido = req_opts.get("contextLen")
             plan = await asyncio.to_thread(
                 plan_launch,
-                model,
+                compat.with_full_window(model) if req_opts.get("swaFull") else model,
                 self.hw,
                 quant=self.req.quant,
                 kv_k=kv_k,
@@ -1293,15 +1350,19 @@ class BenchmarkRunner:
         server_decode_tps: float | None = None
         server_prefill_tps: float | None = None
         error = ""
+        reasoned = False
 
         # Anthropic tiene API propia (no OpenAI-compatible); el resto van por /v1/chat/completions
-        stream_fn = (
-            _stream_anthropic_chat if self.req.engine == "anthropic" else _stream_openai_chat
-        )
+        sampling = self.req.sampling
+        if self.is_api:
+            sampling = {"max_tokens": prompt.target_tokens + API_THINKING_TOKENS, **sampling}
+        args = (self.base_url, model_for_engine, prompt, sampling, headers, self._client)
+        if self.req.engine == "anthropic":
+            stream = _stream_anthropic_chat(*args)
+        else:
+            stream = _stream_openai_chat(*args, NO_THINKING.get(self.req.engine))
         try:
-            async for kind, data in stream_fn(
-                self.base_url, model_for_engine, prompt, self.req.sampling, headers, self._client
-            ):
+            async for kind, data in stream:
                 if self.cancelled.is_set():
                     break
                 now = time.perf_counter()
@@ -1335,6 +1396,8 @@ class BenchmarkRunner:
                                     "tps_current": round(tps_now, 2),
                                 }
                             )
+                elif kind == "reasoning":
+                    reasoned = True
                 elif kind == "timings":
                     # Medición interna del motor: predicted = decode, prompt = prefill.
                     if isinstance(data, dict):
@@ -1361,6 +1424,7 @@ class BenchmarkRunner:
             "ram_peak": ram_peak,
             "vram_peak": vram_peak,
             "error": error,
+            "reasoned": reasoned,
         }
 
     async def _pass_or_cancel(self, *args: Any, **kw: Any) -> dict[str, Any] | None:
@@ -1455,7 +1519,10 @@ class BenchmarkRunner:
         # Surfacing honesto: si el modelo no generó NADA y no hubo error/cancelación, suele
         # ser una KV demasiado agresiva (q4_0) que rompe la generación. No es un 0 silencioso.
         if not output.strip() and not error and not self.cancelled.is_set():
-            error = "the model produced no tokens (KV cache too compressed for this model?)"
+            if (last or {}).get("reasoned"):
+                error = "the model spent all its tokens thinking, with no answer"
+            else:
+                error = "the model produced no tokens (KV cache too compressed for this model?)"
             await self.emit({"type": "log", "level": "warn", "text": f"{prompt.id}: {error}"})
 
         fallos: list[str] = []
@@ -1483,7 +1550,10 @@ class BenchmarkRunner:
             j_url, j_model, j_headers = self._resolve_judge(headers, model_for_engine)
             if j_url and j_model:
                 await self.emit({"type": "phase", "phase": "judging"})
-                score = await _llm_judge_score(prompt, output, j_url, j_model, j_headers)
+                j_engine = self.req.judge.get("engine") if judge_mode == "api" else self.req.engine
+                score = await _llm_judge_score(
+                    prompt, output, j_url, j_model, j_headers, j_engine or ""
+                )
                 if score is not None:
                     quality = score
                     method = f"llm:{judge_mode}"

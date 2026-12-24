@@ -9,7 +9,7 @@ import { formModelId, isComparing } from "../../lib/benchmarkConfig.js";
 import { ENGINES } from "../../lib/domain.js";
 import { humanizeError } from "../../lib/errors.js";
 import { formatGb } from "../../lib/format.js";
-import { REPEATS, downloadGb, engineState, launchPlan } from "../../lib/measureForm.js";
+import { REPEATS, downloadGb, engineState, launchPlan, updatesEngine } from "../../lib/measureForm.js";
 import { failureHelp } from "../../lib/measureSummary.js";
 import { useBenchmark } from "../../state/benchmark.jsx";
 import { useQuality } from "../../state/quality.jsx";
@@ -38,6 +38,7 @@ function usePlanLines(measure) {
   }
   const { state } = engineState(engine);
   if (state === "installs") add("installEngine", { engine: engineName(form.engine) });
+  if (!usesFile && updatesEngine(engine, model)) add("updateEngine");
   if (ENGINES[form.engine].group === "docker") add("docker", { engine: engineName(form.engine) });
   if (form.engine === "ollama") add("ollama");
   if (usesFile) add("noDownload");

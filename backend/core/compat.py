@@ -252,6 +252,10 @@ def _exact_kv_per_token_mb_f16(model: Model) -> float | None:
     Duck-typed con getattr → sirve para Model del catálogo y para cualquier objeto
     con n_layer/n_head_kv/head_dim (p.ej. un GGUF local).
     """
+    # Híbridos, ventana deslizante…: no todas las capas guardan KV. Ya viene sumada.
+    kv_bytes = getattr(model, "kv_bytes", None)
+    if kv_bytes:
+        return kv_bytes / (1024 * 1024)
     n_layer = getattr(model, "n_layer", None)
     n_head_kv = getattr(model, "n_head_kv", None)
     head_dim = getattr(model, "head_dim", None)
@@ -271,6 +275,16 @@ def kv_per_token_mb_f16(model: Model) -> float:
     if exact is not None:
         return exact
     return 0.5 * ((model.params_b / 7.0) ** 0.7)
+
+
+def with_full_window(model: Model) -> Model:
+    """El modelo tal como se planifica con --swa-full.
+
+    `kv_bytes` cuenta la ventana deslizante recortada, y esa opción la guarda entera: vale la
+    fórmula de todas las capas. Salvo si da menos, como en los que repasan capas varias veces.
+    """
+    entero = model.model_copy(update={"kv_bytes": None})
+    return max(model, entero, key=kv_per_token_mb_f16)
 
 
 def get_kv_per_token_mb(model: Model, kv_type: str) -> float:

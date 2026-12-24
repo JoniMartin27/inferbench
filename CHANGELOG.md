@@ -15,9 +15,10 @@ Todos los cambios notables de InferBench. El formato sigue
 - **Linux con NVIDIA usa CUDA**. Hasta ahora se descargaba la versión de procesador.
 - **Varias gráficas suman**: el veredicto y el arranque cuentan con la memoria de todas las de la
   misma marca, y llama.cpp reparte el modelo entre ellas.
-- **88 modelos nuevos** (214 en total), con lo publicado hasta diciembre de 2026: Qwen 3.5 a 4,
+- **130 modelos nuevos** (256 en total), con lo publicado hasta diciembre de 2026: Qwen 3.5 a 4,
   Gemma 3n y 4, gpt-oss, Ministral 3, Mistral Small 4, Nemotron 3 y 3.5, Granite 4, LFM 2.5 y 3,
-  GLM 4.7, OLMo 3… Hermes 3 70B, Command R+ y Qwen3 235B ya se pueden descargar.
+  GLM 4.7, OLMo 3… Hermes 3 70B, Command R+ y Qwen3 235B ya se pueden descargar. Para equipos con
+  mucha memoria: DeepSeek V3 a V4.1 y R1, GLM 5.3, Kimi K3, MiniMax M3.1, Mistral Large 4 y Llama 3.1 405B.
 - **llama.cpp se actualiza solo** cuando el modelo elegido necesita una versión más nueva, y se
   avisa antes de empezar.
 - **Tres modelos de imagen**: Z-Image Turbo, FLUX.2 klein 4B y ERNIE-Image Turbo.

@@ -9,10 +9,12 @@ del GGUF (los primeros MB, por Range) y de la API de HF. Si algo no cuadra, el c
 
 Candidato: {"id", "name", "family", "tags", "gguf": ["repo", …], "ollama_tag"?}
 De los repos de `gguf` se queda el que más cuantizaciones publica (a igualdad, el primero).
+Si ninguno trae el Q4_K_M, se usa el primero que se pueda leer con las versiones que publique.
 """
 
 from __future__ import annotations
 
+import asyncio
 import concurrent.futures as cf
 import json
 import os
@@ -27,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from core import gguf_reader  # noqa: E402
+from core import gguf_reader, hf_hub  # noqa: E402
 from core.compat import QUANT_FACTOR  # noqa: E402
 from core.optimizer import ENGINE_QUANTS  # noqa: E402
 
@@ -146,6 +148,23 @@ def build_minima(r: dict[str, Any]) -> int:
     return build_en_fecha(r["fecha"])
 
 
+def con_sus_versiones(c: dict[str, Any], motivos: list[str]) -> dict[str, Any]:
+    """La ficha de un repo sin Q4_K_M: lleva apuntados los ficheros de cada versión."""
+    for repo in c["gguf"]:
+        try:
+            m = asyncio.run(hf_hub.read(repo))
+        except hf_hub.HubError as e:
+            motivos.append(f"{repo}: {e}")
+            continue
+        datos = leer_repo(repo)
+        ficha = m.model_dump(exclude_none=True, exclude={"source", "arch", "released"})
+        tags = [*c["tags"], *(t for t in ("vision", "moe") if t in m.tags and t not in c["tags"])]
+        ficha |= {k: c[k] for k in ("id", "name", "family")} | {"tags": tags}
+        ficha["min_llamacpp"] = build_minima(datos)
+        return ficha
+    raise Descartado("; ".join(motivos))
+
+
 def verificar(c: dict[str, Any]) -> dict[str, Any]:
     repos = []
     motivos = []
@@ -157,7 +176,7 @@ def verificar(c: dict[str, Any]) -> dict[str, Any]:
     # Un repo donde el Q4_K_M está partido solo sirve si no lo hay entero en otro.
     repos = [r for r in repos if "Q4_K_M" in r["enteros"] or "Q4_K_M" in r["partidos"]]
     if not repos:
-        raise Descartado("; ".join(motivos) or "ningún repo publica el Q4_K_M")
+        return con_sus_versiones(c, motivos)
     r = max(repos, key=lambda r: len({*r["enteros"], *r["partidos"]}))
     partido = "Q4_K_M" not in r["enteros"]
     plantilla, ruta, tamano = r["partidos" if partido else "enteros"]["Q4_K_M"]
@@ -199,6 +218,8 @@ def verificar(c: dict[str, Any]) -> dict[str, Any]:
         if not orden:
             raise Descartado("es de visión y el repo no trae mmproj")
         hf_gguf["mmproj"] = orden[0]
+    elif r["mmproj"]:
+        print(f"AVISO {c['id']}: el repo trae mmproj y no está puesto «vision»", file=sys.stderr)
     if activos < total and "moe" not in tags:
         tags.append("moe")
 

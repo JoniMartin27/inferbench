@@ -212,6 +212,7 @@ const FAMILY_NAMES = {
   lfm: "LFM",
   mimo: "MiMo",
   minicpm: "MiniCPM",
+  minimax: "MiniMax",
   olmo: "OLMo",
   opencoder: "OpenCoder",
   rnj: "RNJ",

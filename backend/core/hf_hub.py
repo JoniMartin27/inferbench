@@ -340,6 +340,13 @@ async def _min_build(arch: str) -> int | None:
 
 async def resolve(repo: str) -> Model:
     """Lee el repositorio y devuelve su ficha, ya guardada para que `get_model` la encuentre."""
+    modelo = await read(repo)
+    await asyncio.to_thread(hf_store.save, modelo)
+    return modelo
+
+
+async def read(repo: str) -> Model:
+    """La ficha de un repositorio, sacada de su cabecera y de sus ficheros."""
     repo = repo.strip().removeprefix(f"{HF}/").strip("/")
     if not _REPO.fullmatch(repo) or "--" in repo or ".." in repo:
         raise HubError(400, "badName", "Use the «owner/model» name shown on Hugging Face.")
@@ -425,7 +432,6 @@ async def resolve(repo: str) -> Model:
     if modelo.params_b <= 0:
         raise HubError(422, "notAModel", f"{repo} is an add-on for another model.")
     logger.info(f"HF: {repo} → {arch}, {modelo.params_b}B, tarea={tarea}, {len(versiones)} quants")
-    await asyncio.to_thread(hf_store.save, modelo)
     return modelo
 
 

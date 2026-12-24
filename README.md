@@ -536,6 +536,18 @@ La batería básica detecta modelos rotos y ordena los pequeños. Para saber si 
 
 Los problemas con desarrollo tienen un tope de 5000 tokens, o los que quepan en el contexto elegido. Solo la primera pasada, que es la que se puntúa, escribe la respuesta entera: el calentamiento y las demás se cortan a 512, que bastan para medir la velocidad. Si una respuesta se corta, el registro de la prueba lo dice.
 
+Notas de referencia, para saber si la tuya es alta o baja. Medidas con llama.cpp, cuantización Q4_K_M, temperatura 0 y el razonamiento apagado, en las 26 preguntas sin imagen:
+
+| Modelo | Nota | Preguntas perfectas | Preguntas a cero |
+|--------|-----:|--------------------:|-----------------:|
+| Qwen2.5-0.5B | 5,8 | 0 | 18 |
+| Llama-3.2-1B | 9,8 | 0 | 17 |
+| Qwen2-VL-2B | 15,6 | 0 | 10 |
+| Qwen2.5-7B | 38,6 | 0 | 4 |
+| Qwen3-8B | 44,5 | 5 | 6 |
+
+Es una sola respuesta por pregunta: una diferencia de pocos puntos entre dos modelos no decide nada. En las tres de imagen, Qwen2.5-VL-7B saca 49,1.
+
 > Los prompts `vision-*` solo corren en **modelos de visión** (con `mmproj`); para el resto se omiten. Las imágenes tienen ground-truth conocido (`data/vision_*.png`, generadas por `scripts/make_vision_test.py`). Los prompts `code*` **ejecutan** la salida del modelo en un subproceso aislado con sandbox (`python -I`, cwd temporal, timeout, límites de recursos, sin red, sin syscalls destructivas). Activado por defecto; desactívalo con `INFERBENCH_CODE_EXEC=0` (entonces esos prompts se omiten, no se puntúan 0).
 
 ### Cómo se puntúa: comprobaciones ponderadas

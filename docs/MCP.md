@@ -43,7 +43,7 @@ Server: **`inferbench`**. Tools disponibles:
 
 | Tool | Backend que invoca | Qué hace |
 |------|--------------------|----------|
-| `list_models()` | `GET /api/models` | Lista resumida del catálogo (id, name, params_b, family). |
+| `list_models()` | `GET /api/models` | Lista resumida del catálogo (id, name, params_b, family, modality). |
 | `recommend_models(limit=5)` | `GET /api/optimize/recommendations` | Top modelos **ejecutables** en tu hardware (los más potentes que entran). |
 | `get_hardware()` | `GET /api/hardware` | CPU, RAM y GPUs detectadas. |
 | `serve_model(model_id, quant=None, engine="llamacpp")` | `POST /api/serve/load` + poll `GET /api/serve/status` | Empieza a servir un modelo de forma residente; espera (poll cada ~2 s, timeout ~300 s) hasta `ready`/`error`. Devuelve el estado final con `endpoint` y el `quant` elegido. Con `quant=None` el optimizador elige la cuantización óptima. |

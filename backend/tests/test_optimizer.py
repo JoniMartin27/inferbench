@@ -1,5 +1,6 @@
 """Tests de core/optimizer.py: config óptima y modelos por compresión (hardware sintético)."""
 
+import pytest
 from core import compat, optimizer
 from core.hardware import CPUInfo, GPUInfo, HardwareInfo
 from core.models_catalog import get_model
@@ -122,3 +123,102 @@ def test_plan_contexto_dentro_de_limites():
     ctx, ngl, mode = optimizer.plan_llamacpp_run(m, _SNAP, quant="Q4_K_M", kv_k="f16", kv_v="f16")
     assert ctx >= 2048 and ctx <= m.max_ctx
     assert ngl >= 0 and mode in {"all", "partial", "moe"}
+
+
+# ---- Contexto automático de un denso que no cabe entero en la gráfica ----
+
+_TOPE = optimizer.DENSE_PARTIAL_CONTEXT
+
+
+@pytest.mark.parametrize(
+    ("model_id", "quant"),
+    [("mistral-nemo-12b", "Q4_K_M"), ("qwen2.5-32b", "Q4_K_M"), ("llama-3.1-8b", "Q8_0")],
+)
+def test_denso_repartido_no_llena_la_ram_de_contexto(model_id, quant):
+    m = get_model(model_id)
+    snap = compat.HardwareSnapshot(vram_gb=6.0, ram_gb=32.0)
+    ctx, ngl, modo = optimizer.plan_llamacpp_run(m, snap, quant=quant)
+    assert (ctx, modo) == (_TOPE, "partial")
+    # Las mismas capas que si alguien pidiera ese contexto, y más que llenando la RAM.
+    comun = dict(quant=quant, kv_k="f16", kv_v="f16", vram_budget_gb=None)
+    assert ngl == optimizer.ngl_for_context(m, snap, ctx=_TOPE, **comun)[1]
+    assert ngl > optimizer.ngl_for_context(m, snap, ctx=32768, **comun)[1]
+
+
+def test_la_ficha_ensena_el_contexto_acotado():
+    # El caso visto: 131072 tokens, 27 GB en total y 7 de 40 capas en una 3070.
+    piso = optimizer.QUALITY_FLOOR["llamacpp"]
+    cfg = optimizer.get_optimal_config("llamacpp", "mistral-nemo-12b", _hw(8.0), quant_floor=piso)
+    assert (cfg.status, cfg.quant, cfg.context_len) == ("partial", "Q4_K_M", _TOPE)
+    assert cfg.estimated_total_gb < 12
+    assert cfg.flags["ngl"] > 20
+    assert any("menos capas" in linea for linea in cfg.rationale)
+
+
+def test_el_tope_es_solo_de_los_motores_que_reparten_capas():
+    ollama = optimizer.get_optimal_config("ollama", "qwen2.5-32b", _hw(8.0))
+    assert ollama.context_len == _TOPE
+    vllm = optimizer.get_optimal_config("vllm", "mistral-nemo-12b", _hw(8.0))
+    assert vllm.context_len > _TOPE
+
+
+@pytest.mark.parametrize("ctx", [4096, 32768, 131072])
+def test_el_contexto_pedido_a_mano_se_respeta(monkeypatch, ctx):
+    monkeypatch.setattr(optimizer, "native_vram_budget_gb", lambda: 4.7)
+    m = get_model("mistral-nemo-12b")
+    comun = dict(quant="Q4_K_M", kv_k="f16", kv_v="f16")
+    assert optimizer.plan_launch(m, _hw(8.0), ctx=ctx, **comun).ctx == ctx
+    assert optimizer.plan_launch(m, _hw(8.0), **comun).ctx == _TOPE
+
+
+def test_el_tope_no_toca_a_los_que_caben_ni_a_la_kv_en_ram_ni_a_la_cpu():
+    m = get_model("llama-3.1-8b")
+    cabe = compat.HardwareSnapshot(vram_gb=24.0, ram_gb=32.0)
+    assert optimizer.plan_llamacpp_run(m, cabe, quant="Q4_K_M")[0] > _TOPE
+    justa = compat.HardwareSnapshot(vram_gb=4.0, ram_gb=32.0)
+    assert optimizer.plan_llamacpp_run(m, justa, quant="Q4_K_M", kv_in_ram=True)[0] > _TOPE
+    sin_grafica = compat.HardwareSnapshot(vram_gb=0.0, ram_gb=32.0)
+    assert optimizer.plan_llamacpp_run(m, sin_grafica, quant="Q4_K_M")[0] > _TOPE
+
+
+@pytest.mark.parametrize("libre", [0.5, 1.0, 1.4])
+def test_sin_sitio_para_mas_capas_no_se_recorta_el_contexto(monkeypatch, libre):
+    # Otro programa ocupa la gráfica: con 8192 tokens tampoco entraría ninguna capa.
+    monkeypatch.setattr(optimizer, "native_vram_budget_gb", lambda: libre)
+    m = get_model("qwen2.5-7b")
+    plan = optimizer.plan_launch(m, _hw(8.0), quant="Q4_K_M", kv_k="f16", kv_v="f16")
+    assert plan.ngl == 0
+    assert plan.ctx > _TOPE
+
+
+@pytest.mark.parametrize("vram", [1.0, 3.0, 4.0, 6.0, 8.0])
+def test_la_ficha_solo_habla_de_capas_si_se_ganan(vram):
+    for model_id in ("qwen2.5-7b", "qwen2.5-32b", "mistral-nemo-12b"):
+        m = get_model(model_id)
+        hw = _hw(vram)
+        snap = compat.HardwareSnapshot.from_hardware(hw)
+        cfg = optimizer.get_optimal_config("llamacpp", model_id, hw, quants=["Q4_K_M"])
+        if not any("menos capas" in linea for linea in cfg.rationale):
+            continue
+        opts = compat.EngineOpts(quant="Q4_K_M", kv_cache=cfg.kv_cache, context_len=4096)
+        cabe = compat.compute_max_context(m, snap, opts, engine_id="llamacpp", is_api=False)
+        sin_tope, _ = optimizer.compute_optimal_ngl(m, snap, "Q4_K_M", cfg.kv_cache, cabe)
+        assert cfg.flags["ngl"] > sin_tope
+
+
+def test_el_tope_no_cambia_el_reparto_de_los_moe(monkeypatch):
+    m = get_model("qwen3-30b-a3b")
+    snap = compat.HardwareSnapshot(vram_gb=8.0, ram_gb=64.0)
+    moe = optimizer._estimate_moe_offload(m, snap, "Q4_K_M")
+    plan = optimizer.plan_llamacpp_run(m, snap, quant="Q4_K_M", moe_offload=moe)
+    cfg = optimizer.get_optimal_config("llamacpp", m.id, _hw(8.0, 64.0))
+    assert plan[0] > _TOPE  # si el tope alcanzara a los MoE, saldría 8192
+    monkeypatch.setattr(optimizer, "DENSE_PARTIAL_CONTEXT", 1024)
+    assert optimizer.plan_llamacpp_run(m, snap, quant="Q4_K_M", moe_offload=moe) == plan
+    assert optimizer.get_optimal_config("llamacpp", m.id, _hw(8.0, 64.0)) == cfg
+
+
+def test_el_tope_no_agranda_la_ventana_del_modelo():
+    m = get_model("mistral-nemo-12b").model_copy(update={"max_ctx": 4096})
+    snap = compat.HardwareSnapshot(vram_gb=6.0, ram_gb=32.0)
+    assert optimizer.plan_llamacpp_run(m, snap, quant="Q4_K_M")[0] == 4096

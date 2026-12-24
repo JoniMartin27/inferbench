@@ -38,6 +38,10 @@ Todos los cambios notables de InferBench. El formato sigue
   se piden otros.
 
 ### Corregido
+- **Los modelos que no caben enteros en la gráfica van más rápido.** El contexto automático llenaba
+  la RAM y sacaba capas de la gráfica. Ahora se queda en 8.192 tokens si así entran más capas: en
+  una RTX 3070, Qwen2.5-7B Q4_K_M con 3,8 GB para el modelo pasa de 6,6 a 12 tok/s. El contexto
+  que se pide a mano no cambia.
 - **«Va fluido» ya cuenta con lo que se queda la pantalla.** El veredicto y las recomendaciones
   usaban la memoria total de la gráfica, y un modelo que la llenaba arrancaba con capas fuera de
   ella. `GET /api/hardware` añade `usable_vram_gb`. La reserva se cambia con

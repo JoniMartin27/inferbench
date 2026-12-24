@@ -55,6 +55,12 @@ MIN_CONTEXT = 4096
 # para el prompt de contexto largo del benchmark (~21 KB de texto) más la respuesta.
 MOE_CONTEXT_RESERVE = 12288
 
+# Contexto automático de un modelo denso que no cabe entero en la gráfica. Cada capa que se
+# queda en ella arrastra su KV: llenar la RAM de contexto expulsa capas. MEDIDO en una 3070
+# (qwen2.5-7b Q4_K_M, 3,8 GB de presupuesto): 131072 tokens → 7/28 capas y 6,6 tok/s; 8192 →
+# 17/28 y 12 tok/s. No baja de aquí porque el prompt de contexto largo ocupa ~4900 tokens.
+DENSE_PARTIAL_CONTEXT = 8192
+
 # Cuantización mínima que se considera «calidad usable» al RECOMENDAR. Es el mismo piso que
 # lleva `most_powerful_per_compression`. Nada impide ejecutar por debajo: solo decide qué
 # se PRESENTA como recomendado.
@@ -161,9 +167,13 @@ def get_optimal_config(
             )
             status = compat.check_compat(model, snap, opts, engine_id=engine_id, is_api=False)
             if status in {"ok", "moe", "partial", "cpu", "disk"}:
-                max_ctx = compat.compute_max_context(
+                cabe_ctx = compat.compute_max_context(
                     model, snap, opts, engine_id=engine_id, is_api=False
                 )
+                max_ctx = cabe_ctx
+                if engine_id in {"llamacpp", "ollama"}:
+                    kv_tok = compat.get_kv_per_token_gb(model, kv)
+                    max_ctx = _acotar_contexto_denso(model, snap.vram_gb, quant, kv_tok, cabe_ctx)
                 total = (
                     compat.get_model_size_gb(model, quant)
                     + max_ctx * compat.get_kv_per_token_gb(model, kv)
@@ -203,7 +213,12 @@ def get_optimal_config(
                     )
                     + [
                         f"Elegida cuantización {quant} con KV {kv}: status={status}",
-                        f"Contexto máximo automático: {max_ctx} tokens",
+                        f"Contexto máximo automático: {max_ctx} tokens"
+                        + (
+                            f" (cabrían {cabe_ctx}, pero dejarían menos capas en la gráfica)"
+                            if max_ctx < cabe_ctx
+                            else ""
+                        ),
                         f"Memoria estimada total: {round(total, 2)} GB"
                         + (
                             f" (de los cuales ~{round(total - snap.capacity_gb(1.0), 1)}GB "
@@ -482,6 +497,23 @@ def _vram_disponible(hw: compat.HardwareSnapshot, presupuesto: float | None) -> 
     return min(presupuesto, hw.vram_gb)
 
 
+def _acotar_contexto_denso(
+    model: Model, vram: float, quant: str, kv_per_tok_gb: float, ctx: int
+) -> int:
+    """`ctx` automático, con tope si el modelo es denso y sus pesos no caben en `vram`.
+
+    Solo recorta si con ello entran más capas en la gráfica: sin ese premio, quitar contexto
+    no sirve de nada. Los MoE tienen su propio reparto (`MOE_CONTEXT_RESERVE`). El contexto
+    que pide la persona no pasa por aquí.
+    """
+    tope = DENSE_PARTIAL_CONTEXT
+    if model.is_moe or ctx <= tope or compat.get_model_size_gb(model, quant) <= vram:
+        return ctx
+    con_tope, _ = _ngl_para_kv(model, vram, quant, tope * kv_per_tok_gb, None)
+    sin_tope, _ = _ngl_para_kv(model, vram, quant, ctx * kv_per_tok_gb, None)
+    return tope if con_tope > sin_tope else ctx
+
+
 def compute_optimal_ngl(
     model: Model,
     hw: compat.HardwareSnapshot,
@@ -600,6 +632,8 @@ def plan_llamacpp_run(
         max_ctx = min(2048, model.max_ctx)
     else:
         max_ctx = max(2048, min((int(avail_for_kv / kv_per_tok_gb) // 1024) * 1024, model.max_ctx))
+    if not kv_in_ram:  # con la KV en RAM, el contexto no quita sitio a las capas
+        max_ctx = _acotar_contexto_denso(model, vram, quant, kv_per_tok_gb, max_ctx)
 
     # ngl para ESTE quant. Con KV en RAM, la KV no cuenta en VRAM (ctx=0 para el cálculo).
     return ngl_for_context(

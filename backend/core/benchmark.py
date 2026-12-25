@@ -15,7 +15,6 @@ Eventos SSE emitidos:
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 import re
 import statistics
@@ -24,7 +23,7 @@ import time
 import uuid
 from contextlib import nullcontext
 from pathlib import Path
-from typing import Any, AsyncIterator
+from typing import Any
 from urllib.parse import urlparse
 
 import httpx
@@ -52,6 +51,21 @@ from .optimizer import get_optimal_config, plan_launch
 
 # Reexport por compatibilidad. Ojo en los tests: estos nombres se parchean en `core.bench.*`
 # (un parche sobre `core.benchmark.<nombre>` no alcanza a las llamadas internas del paquete).
+from core.bench.clients import (  # noqa: F401
+    API_ENGINES,
+    API_THINKING_TOKENS,
+    FIXED_SAMPLING,
+    _adapta_a_openai,
+    _agotar,
+    _build_anthropic_body,
+    _stream_anthropic_chat,
+    _stream_openai_chat,
+)
+from core.bench.judge import (  # noqa: F401
+    _build_judge_user,
+    _llm_judge_score,
+    _parse_judge_score,
+)
 from core.bench.prompts import (  # noqa: F401
     Check,
     Prompt,
@@ -120,19 +134,11 @@ DEFAULT_BASE_URLS: dict[str, str] = {
     "nvidia": "https://integrate.api.nvidia.com",
 }
 
-API_ENGINES = {"openai", "anthropic", "openrouter", "nvidia"}
-
 # Rechazan la petición si entrada + `max_tokens` no caben en el contexto. llama.cpp y Ollama
 # generan hasta llenarlo: recortarles el tope solo cortaría respuestas que sí cabían.
 STRICT_CONTEXT_ENGINES = {"vllm", "sglang", "tgi"}
 
-# En las APIs no hay un modo común de apagarlo (los Claude y GPT actuales contestan 400), y lo
-# que razonan cuenta dentro del tope de tokens: se les deja sitio aparte de la respuesta.
-API_THINKING_TOKENS = 2048
-
 DEFAULT_SAMPLING = {"temperature": 0.7, "top_p": 0.95}
-# Sus modelos actuales solo admiten el muestreo de fábrica: con el nuestro contestan 400.
-FIXED_SAMPLING = {"openai", "anthropic"}
 
 
 def _check_docker_vram_budget(model: Model, quant: str, engine_id: str) -> None:
@@ -355,238 +361,6 @@ from core.bench.engine_wait import (  # noqa: E402, F401
     _causa_de_muerte,
     wait_engine_ready as _wait_engine_ready,
 )
-
-
-# Rúbrica en inglés y en un único mensaje de usuario (sin `system`): probado contra
-# modelos pequeños (incluso 1B), este formato QUESTION/ANSWER + "Return only the score
-# as a number from 0 to 100" es el que discrimina de forma fiable bien/mal. Meter la
-# instrucción en `system` o reformularla hacía que modelos débiles colapsaran a 0.
-def _build_judge_user(prompt: Prompt, output: str) -> str:
-    parts = [
-        "You are grading an AI assistant answer. Give an integer quality score from "
-        "0 (terrible, empty or wrong) to 100 (perfect: correct, complete and relevant). "
-        "Be strict and penalize hallucinations and incompleteness.",
-        f"QUESTION: {prompt.prompt.strip()}",
-    ]
-    if prompt.reference:
-        parts.append(f"REFERENCE (a guide, not literal): {prompt.reference.strip()}")
-    parts.append(f"ANSWER: {output.strip()[:6000]}")
-    parts.append("Return only the score as a number from 0 to 100:")
-    return "\n".join(parts)
-
-
-def _parse_judge_score(content: str) -> float | None:
-    """Primer entero en rango 0-100 de la respuesta del juez (robusto ante texto extra).
-
-    Captura cada número como una secuencia MÁXIMA de dígitos (`\\d+`), no troceada. Con
-    `\\d{1,3}` un número fuera de rango se partía en un sub-token válido — "1500" daba
-    "150"+"0" → 0.0 (nota falsa baja) y "1000" daba "100"+"0" → 100.0 (nota falsa
-    perfecta) — silenciando la heurística con una nota inventada. Ahora un número de 4+
-    dígitos se ve entero, queda fuera de [0,100] y se salta correctamente.
-    """
-    for tok in re.findall(r"\d+", content or ""):
-        n = int(tok)
-        if 0 <= n <= 100:
-            return float(n)
-    return None
-
-
-def _adapta_a_openai(base_url: str, body: dict[str, Any]) -> dict[str, Any]:
-    """OpenAI rechaza `max_tokens` en los modelos que razonan; el resto no conoce el nuevo."""
-    if urlparse(base_url).hostname == "api.openai.com":
-        body["max_completion_tokens"] = body.pop("max_tokens")
-    return body
-
-
-async def _llm_judge_score(
-    prompt: Prompt,
-    output: str,
-    base_url: str,
-    model: str,
-    headers: dict[str, str],
-    engine: str = "",
-) -> float | None:
-    """Pide a un LLM-juez (endpoint OpenAI-compatible) que puntúe la respuesta 0-100.
-
-    Devuelve el score o None si falla / no devuelve número (el llamador cae a la heurística).
-    """
-    if not output.strip():
-        return 0.0
-    url = f"{base_url.rstrip('/')}/v1/chat/completions"
-    body = {
-        "model": model,
-        "messages": [{"role": "user", "content": _build_judge_user(prompt, output)}],
-        "max_tokens": 16 + (API_THINKING_TOKENS if engine in API_ENGINES else 0),
-        "stream": False,
-        **NO_THINKING.get(engine, {}),
-    }
-    if engine not in FIXED_SAMPLING:
-        body["temperature"] = 0.0
-    body = _adapta_a_openai(base_url, body)
-    try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(90.0, connect=10.0)) as client:
-            resp = await client.post(url, json=body, headers=headers)
-            resp.raise_for_status()
-            data = resp.json()
-        content = (data.get("choices") or [{}])[0].get("message", {}).get("content", "") or ""
-    except Exception as e:
-        logger.warning(f"LLM-judge falló: {e}")
-        return None
-    return _parse_judge_score(content)
-
-
-async def _agotar(lines: AsyncIterator[str]) -> None:
-    """Lee el final de la respuesta para que la conexión vuelva al pool y se reutilice.
-
-    Con un límite corto: la medición no puede depender de que el servidor cierre bien.
-    """
-    try:
-        async with asyncio.timeout(0.5):
-            async for _ in lines:
-                pass
-    except (TimeoutError, httpx.HTTPError):
-        pass
-
-
-async def _stream_openai_chat(
-    base_url: str,
-    model_id_for_engine: str,
-    prompt: Prompt,
-    sampling: dict[str, Any],
-    headers: dict[str, str],
-    client: httpx.AsyncClient,
-    extra: dict[str, Any] | None = None,
-) -> AsyncIterator[tuple[str, Any]]:
-    url = f"{base_url.rstrip('/')}/v1/chat/completions"
-    body = _adapta_a_openai(
-        base_url, {**(extra or {}), **_build_chat_body(model_id_for_engine, prompt, sampling)}
-    )
-
-    first = True
-    async with client.stream("POST", url, json=body, headers=headers) as resp:
-        if resp.status_code >= 400:
-            text = await resp.aread()
-            raise RuntimeError(f"HTTP {resp.status_code}: {text.decode(errors='replace')[:500]}")
-        lines = resp.aiter_lines()
-        async for line in lines:
-            if not line:
-                continue
-            if line.startswith("data: "):
-                payload = line[6:].strip()
-                if payload == "[DONE]":
-                    await _agotar(lines)
-                    break
-                try:
-                    chunk = json.loads(payload)
-                except json.JSONDecodeError:
-                    continue
-                choice = (chunk.get("choices") or [{}])[0]
-                delta = choice.get("delta") or {}
-                content = delta.get("content") or ""
-                # llama.cpp y SGLang lo llaman `reasoning_content`; vLLM y Ollama, `reasoning`.
-                # OpenAI no lo manda: se nota en que agota el tope sin haber escrito nada.
-                sin_sitio = first and not content and choice.get("finish_reason") == "length"
-                if delta.get("reasoning_content") or delta.get("reasoning") or sin_sitio:
-                    yield ("reasoning", None)
-                if content:
-                    if first:
-                        yield ("first_token", content)
-                        first = False
-                    else:
-                        yield ("token", content)
-                if not first and choice.get("finish_reason") == "length":
-                    yield ("cut", None)
-                # llama-server adjunta su medición INTERNA exacta en el chunk final
-                # (predicted_per_second/prompt_per_second). Es mucho más precisa que
-                # cronometrar desde el cliente (sin jitter de HTTP por token).
-                tmg = chunk.get("timings")
-                if tmg:
-                    yield ("timings", tmg)
-    yield ("done", None)
-
-
-def _build_anthropic_body(
-    model_id: str, prompt: Prompt, sampling: dict[str, Any]
-) -> dict[str, Any]:
-    """Body para la API NATIVA de Anthropic (/v1/messages): `system` va aparte (no como
-    rol), `max_tokens` es obligatorio, y las imágenes son bloques {type:image, source:base64}.
-    NO es OpenAI-compatible. Extraído para testearlo sin red."""
-    text = _prompt_user_text(prompt)
-    if prompt.image:
-        mime, b64 = _image_b64(prompt.image)
-        content: Any = [
-            {"type": "text", "text": text},
-            {"type": "image", "source": {"type": "base64", "media_type": mime, "data": b64}},
-        ]
-    else:
-        content = text
-    body: dict[str, Any] = {
-        "model": model_id,
-        "max_tokens": sampling.get("max_tokens", prompt.target_tokens),
-        "messages": [{"role": "user", "content": content}],
-        "stream": True,
-    }
-    if prompt.system:
-        body["system"] = prompt.system
-    for k in ("temperature", "top_p", "top_k"):  # Anthropic acepta este subconjunto
-        if k in sampling:
-            body[k] = sampling[k]
-    return body
-
-
-async def _stream_anthropic_chat(
-    base_url: str,
-    model_id_for_engine: str,
-    prompt: Prompt,
-    sampling: dict[str, Any],
-    headers: dict[str, str],
-    client: httpx.AsyncClient,
-) -> AsyncIterator[tuple[str, Any]]:
-    """Streaming de la API nativa de Anthropic. Endpoint `/v1/messages`, auth `x-api-key`
-    + `anthropic-version`, y eventos SSE distintos (content_block_delta.delta.text)."""
-    url = f"{base_url.rstrip('/')}/v1/messages"
-    body = _build_anthropic_body(model_id_for_engine, prompt, sampling)
-    first = True
-    async with client.stream("POST", url, json=body, headers=headers) as resp:
-        if resp.status_code >= 400:
-            text = await resp.aread()
-            raise RuntimeError(f"HTTP {resp.status_code}: {text.decode(errors='replace')[:500]}")
-        lines = resp.aiter_lines()
-        async for line in lines:
-            if not line.startswith("data:"):
-                continue
-            payload = line[5:].strip()
-            if not payload:
-                continue
-            try:
-                evt = json.loads(payload)
-            except json.JSONDecodeError:
-                continue
-            etype = evt.get("type")
-            if etype == "content_block_delta":
-                text = (evt.get("delta") or {}).get("text") or ""
-                if text:
-                    if first:
-                        yield ("first_token", text)
-                        first = False
-                    else:
-                        yield ("token", text)
-            elif etype == "message_delta":
-                motivo = (evt.get("delta") or {}).get("stop_reason")
-                if motivo == "refusal":
-                    raise RuntimeError("the model declined to answer")
-                if motivo == "max_tokens":
-                    yield ("reasoning" if first else "cut", None)
-            elif etype == "error":
-                # Error a mitad de stream (rate limit, overloaded…). NO tragarlo:
-                # propagarlo para que el run se marque como error real, no como
-                # salida vacía atribuida erróneamente al modelo/KV.
-                msg = (evt.get("error") or {}).get("message") or "unknown error"
-                raise RuntimeError(f"Anthropic stream error: {msg}")
-            elif etype == "message_stop":
-                await _agotar(lines)
-                break
-    yield ("done", None)
 
 
 def _opts_pedidas(engine_opts: dict[str, Any] | None) -> dict[str, Any]:

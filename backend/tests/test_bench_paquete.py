@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+import core.bench.clients as clients_mod
+import core.bench.judge as judge_mod
 import core.bench.prompts as prompts_mod
 import core.bench.scoring as scoring_mod
 import core.benchmark as benchmark
@@ -37,6 +39,18 @@ NOMBRES_SCORING = [
     "_quality_heuristic",
 ]
 
+NOMBRES_CLIENTS = [
+    "API_ENGINES",
+    "API_THINKING_TOKENS",
+    "FIXED_SAMPLING",
+    "_adapta_a_openai",
+    "_agotar",
+    "_build_anthropic_body",
+    "_stream_anthropic_chat",
+    "_stream_openai_chat",
+]
+NOMBRES_JUDGE = ["_build_judge_user", "_llm_judge_score", "_parse_judge_score"]
+
 
 @pytest.mark.parametrize("nombre", NOMBRES_PROMPTS)
 def test_prompts_mismo_objeto(nombre):
@@ -46,6 +60,16 @@ def test_prompts_mismo_objeto(nombre):
 @pytest.mark.parametrize("nombre", NOMBRES_SCORING)
 def test_scoring_mismo_objeto(nombre):
     assert getattr(benchmark, nombre) is getattr(scoring_mod, nombre), nombre
+
+
+@pytest.mark.parametrize("nombre", NOMBRES_CLIENTS)
+def test_clients_mismo_objeto(nombre):
+    assert getattr(benchmark, nombre) is getattr(clients_mod, nombre), nombre
+
+
+@pytest.mark.parametrize("nombre", NOMBRES_JUDGE)
+def test_judge_mismo_objeto(nombre):
+    assert getattr(benchmark, nombre) is getattr(judge_mod, nombre), nombre
 
 
 def test_prompts_file_existe_y_carga():

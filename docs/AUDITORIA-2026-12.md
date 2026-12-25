@@ -128,8 +128,8 @@ El resto de lo corregido en esta segunda parte está en el [CHANGELOG](../CHANGE
 
 Por orden de riesgo, de menor a mayor:
 
-1. Clientes de streaming y juez LLM → `core/bench/clients.py`, `core/bench/judge.py`. Antes,
-   un test con `httpx.MockTransport`: hoy no tienen ninguno.
+1. **Hecho.** Clientes de streaming y juez LLM → `core/bench/clients.py`,
+   `core/bench/judge.py`, con sus tests en `tests/test_bench_clientes.py`.
 2. Contratos de la API (`BenchmarkRequest`, validadores) → `core/bench/contracts.py`.
 3. Arranque de motores. Es el de más riesgo: no tiene tests y cambia el estado del runner.
 

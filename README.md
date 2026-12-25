@@ -455,10 +455,12 @@ inferbench/
 │   │   ├── gguf_reader.py     # lee metadata GGUF (arch, params reales…)
 │   │   ├── compat.py          # cálculos de compatibilidad
 │   │   ├── optimizer.py       # config óptima + recomendaciones + by-compression
-│   │   ├── benchmark.py       # runner + SSE + scorer de calidad + LLM-judge
+│   │   ├── benchmark.py       # runner + SSE
 │   │   ├── bench/
 │   │   │   ├── prompts.py     # prompts (troceo de benchmark.py en curso)
 │   │   │   ├── scoring.py     # scorers (troceo de benchmark.py en curso)
+│   │   │   ├── clients.py     # streaming OpenAI-compatible y Anthropic
+│   │   │   ├── judge.py       # LLM-judge
 │   │   │   ├── code_exec.py   # sandbox donde se ejecuta el código del modelo
 │   │   │   └── engine_wait.py # espera al motor y dice por qué murió
 │   │   └── models_catalog.py

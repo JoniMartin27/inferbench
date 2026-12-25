@@ -32,7 +32,8 @@ Todos los cambios notables de InferBench. El formato sigue
   [docs/MODULES.md](docs/MODULES.md).
 - **Test de paridad de traducciones** en el frontend: falla si una clave falta en inglés o en
   español.
-- `core/benchmark.py` empieza a repartirse en `core/bench/` (prompts y scorers).
+- `core/benchmark.py` empieza a repartirse en `core/bench/` (prompts, scorers,
+  clientes de streaming y juez LLM).
 
 ### Cambiado
 - De cada respuesta se guardan 24.000 caracteres en vez de 4.000.

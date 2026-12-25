@@ -6,6 +6,22 @@ Todos los cambios notables de InferBench. El formato sigue
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-25
+
+InferBench deja de depender de una lista cerrada de modelos y de una gráfica NVIDIA: usa cualquier
+modelo GGUF de Hugging Face, aprovecha gráficas AMD e Intel, y estrena interfaz y un examen de
+calidad mucho más difícil.
+
+**Si vienes de la 0.3.0:**
+- El TTFT, la velocidad de lectura del prompt y las notas de los modelos que razonan no se pueden
+  comparar con los de versiones anteriores. Repite las mediciones que te importen.
+- Los motores ya no se ven desde otros equipos de la red. Para recuperarlo, arranca la app con
+  `INFERBENCH_ENGINE_HOST=0.0.0.0`.
+
+**Sin probar en equipos reales:** las gráficas AMD e Intel, CUDA en Linux y el reparto entre varias
+gráficas solo han pasado pruebas automáticas, y los modelos más grandes se han verificado contra
+Hugging Face sin ejecutarlos. Si algo falla, abre una incidencia.
+
 ### Añadido
 - **Todo Hugging Face**: se puede buscar, medir y usar cualquier modelo publicado en GGUF, de
   cualquier tamaño, desde Modelos, Medir y Usar. Endpoints `GET /api/models/hub/search`,
@@ -122,6 +138,8 @@ Todos los cambios notables de InferBench. El formato sigue
 - La ventana de la app lleva política de contenido (CSP) y no puede navegar a otras páginas.
 - La clave del juez de calidad ya no se guarda en el historial, y se borra de las filas antiguas
   que la tuvieran.
+- Electron pasa a la 42.11.16, con la mitigación de los certificados comprometidos de eMudhra
+  (#58), y se cierran las vulnerabilidades conocidas de las dependencias npm (#57).
 - La API rechaza peticiones de páginas web ajenas: CORS les impedía leer la respuesta, no enviar
   la orden.
 

@@ -6,7 +6,7 @@ import { useI18n } from "../../i18n/index.jsx";
 import { isCloud, isImageModel } from "../../lib/domain.js";
 import { translateDetail } from "../../lib/errors.js";
 import { formatDateTime, formatGb, formatMs, formatNumber, formatSpeed } from "../../lib/format.js";
-import { failureOf, isUnstable, outcomeOf, scoreLevel, speedLevel, summarizeRun, weakSpots } from "../../lib/runSummary.js";
+import { failureOf, isUnstable, outcomeOf, scoreLevel, scoresByGroup, speedLevel, summarizeRun, weakSpots } from "../../lib/runSummary.js";
 import { useModel, useRun } from "../../state/queries.js";
 import {
   Button,
@@ -122,6 +122,27 @@ function Figures({ summary, cloud }) {
   );
 }
 
+// En qué es bueno. Con un solo tema diría lo mismo que la nota general.
+function ByTopic({ summary }) {
+  const { t } = useI18n();
+  const groups = scoresByGroup(summary.items);
+  if (groups.length < 2) return null;
+  return (
+    <Section title={t("results.run.byTopic")} description={t("results.run.byTopicNote")}>
+      <StatRow>
+        {groups.map(({ group, n, score }) => (
+          <Stat
+            key={group}
+            label={t(`domain.prompt.group.${group}`)}
+            value={<Score value={score} bar={false} />}
+            hint={t("results.run.topicCount", { n })}
+          />
+        ))}
+      </StatRow>
+    </Section>
+  );
+}
+
 function RunDetail({ detail }) {
   const { t, lang } = useI18n();
   const navigate = useNavigate();
@@ -179,6 +200,7 @@ function RunDetail({ detail }) {
       {summary.answered > 0 && (
         <>
           <Conclusion summary={summary} usable={usable} />
+          <ByTopic summary={summary} />
           <Figures summary={summary} cloud={cloud} />
         </>
       )}

@@ -6,6 +6,8 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 
+import pytest
+
 from core.benchmark import BenchmarkRequest, BenchmarkRunner, ResultPayload, get_prompt
 from core.model_manager import _quants_from_filenames
 
@@ -167,8 +169,10 @@ def _runner_con_respuesta(prompt_id: str, salida: str):
         base_url="http://localhost:8080",
     )
     runner = BenchmarkRunner(req)
+    pasadas = runner.pasadas = []
 
-    async def _fake_pass(prompt, headers, model_for_engine, measure=True):
+    async def _fake_pass(prompt, headers, model_for_engine, measure=True, speed_only=False):
+        pasadas.append(speed_only)
         return {
             "decode_tps": 100.0,
             "ttft_ms": 50,
@@ -223,3 +227,124 @@ def test_quality_event_says_which_checks_failed():
     assert calidad[0]["method"] == "checks"
     assert set(calidad[0]["failed"]) == {"in order from the Sun", "no dwarf planets"}
     assert 0 < calidad[0]["score"] < 100
+
+
+def test_solo_la_pasada_que_se_puntua_escribe_la_respuesta_entera():
+    # Un problema con desarrollo son miles de tokens: repetirlos cuatro veces no mide nada nuevo.
+    runner = _runner_con_respuesta("chat", "Mercury")
+    asyncio.run(runner._run_one(get_prompt("chat"), {}))
+    calentamiento, primera, *resto = runner.pasadas
+    assert calentamiento and not primera and resto and all(resto)
+
+
+def test_las_pasadas_de_velocidad_se_cortan_antes(monkeypatch):
+    import core.benchmark as b
+
+    vistos = []
+
+    async def _stream(base_url, model, prompt, sampling, *a):
+        vistos.append(sampling.get("max_tokens"))
+        yield ("first_token", "hola")
+        yield ("cut", None)
+        yield ("done", None)
+
+    monkeypatch.setattr(b, "_stream_openai_chat", _stream)
+    runner = _runner_con_respuesta("chat", "")
+    largo = get_prompt("logic-grid")
+    uno = BenchmarkRunner._one_pass
+    res = asyncio.run(uno(runner, largo, {}, "m", measure=True))
+    assert res["cut"] is True
+    asyncio.run(uno(runner, largo, {}, "m", measure=True, speed_only=True))
+    corto = get_prompt("chat")
+    asyncio.run(uno(runner, corto, {}, "m", measure=True, speed_only=True))
+    assert vistos == [largo.target_tokens, b.SPEED_PASS_TOKENS, corto.target_tokens]
+
+
+# Entrada real (sistema + enunciado), contada con `llama-tokenize`: el que más gasta de Qwen2.5,
+# Llama 3.2, Phi-3.5, Gemma 2, Ministral 3, TinyLlama y SmolLM2.
+TOKENS_REALES = {
+    "code-debug": 354,
+    "code-hard": 167,
+    "error-finding": 504,
+    "json-nested": 499,
+    "logic-grid": 395,
+    "math-multistep": 383,
+    "policy-rules": 636,
+    "scheduling": 415,
+    "state-tracking": 459,
+    "summary": 162,
+    "table-analysis": 583,
+    "tool-calling": 427,
+    "long-context": 4969,
+    "long-context-multihop": 6093,
+    "long-context-updates": 6092,
+}
+PLANTILLA = 40  # lo que añade la plantilla de chat
+
+
+@pytest.mark.parametrize("pid", TOKENS_REALES)
+def test_el_tope_cabe_en_el_contexto_de_los_motores_que_rechazan(pid):
+    # SGLang rechaza lo que no cabe: la pregunta se quedaba sin nota.
+    from core.benchmark import _hueco
+
+    p = get_prompt(pid)
+    entrada = TOKENS_REALES[pid] + PLANTILLA
+    ctx = 8192 if p.context_file else 4096  # los textos largos no caben en 4096
+    tope = min(p.target_tokens, _hueco(p, ctx))
+    assert entrada + tope <= ctx
+    # Y sin pasarse de prudente: la respuesta tiene sitio.
+    assert tope >= min(p.target_tokens, 1900)
+    assert _hueco(p, None) > p.target_tokens
+    assert _hueco(p, str(ctx)) == _hueco(p, ctx)
+
+
+@pytest.mark.parametrize(
+    ("motor", "recorta"),
+    [("vllm", True), ("sglang", True), ("tgi", True), ("llamacpp", False), ("ollama", False)],
+)
+def test_solo_se_recorta_a_los_motores_que_rechazan(monkeypatch, motor, recorta):
+    import core.benchmark as b
+
+    vistos = []
+
+    async def _stream(base_url, model, prompt, sampling, *a):
+        vistos.append(sampling["max_tokens"])
+        yield ("first_token", "hola")
+        yield ("done", None)
+
+    monkeypatch.setattr(b, "_stream_openai_chat", _stream)
+    runner = _runner_con_respuesta("chat", "")
+    runner.req.engine = motor
+    runner.resolved_opts = {"contextLen": 4096}
+    p = get_prompt("logic-grid")
+    asyncio.run(BenchmarkRunner._one_pass(runner, p, {}, "m", measure=True))
+    assert (vistos[0] < p.target_tokens) is recorta
+
+
+def test_una_respuesta_cortada_lo_dice():
+    runner = _runner_con_respuesta("chat", "Mercury, Venus")
+    entera = runner._one_pass
+
+    async def _cortada(*a, **kw):
+        return {**await entera(*a, **kw), "cut": True}
+
+    runner._one_pass = _cortada
+    asyncio.run(runner._run_one(get_prompt("chat"), {}))
+    eventos = []
+    while not runner.queue.empty():
+        eventos.append(runner.queue.get_nowait())
+    calidad = next(e for e in eventos if e.get("phase") == "quality")
+    assert calidad["failed"][0] == "answer cut at 10 tokens"
+
+
+def test_una_respuesta_degenerada_no_tumba_la_medicion():
+    for pid, salida in (
+        ("tool-calling", "[" * 1500),
+        ("tool-calling", "[" * 900 + "]" * 900),
+        ("json-nested", '{"order_id": "PO-7731", "total": ' + "9" * 400 + "}"),
+        ("json-nested", '{"order_id": "PO-7731", "total": NaN, "express": 1e999}'),
+    ):
+        runner = _runner_con_respuesta(pid, salida)
+        asyncio.run(runner._run_one(get_prompt(pid), {}))
+        assert not runner.results[0].error
+        assert runner.results[0].quality < 50

@@ -107,19 +107,50 @@ export const PROMPTS = [
   { id: "chat", group: "language", difficulty: "easy", default: true },
   { id: "summary", group: "language", difficulty: "medium", default: true },
   { id: "instructions", group: "language", difficulty: "hard", default: true },
-  { id: "unanswerable", group: "language", difficulty: "hard" },
+  { id: "translation-traps", group: "language", difficulty: "expert" },
+  { id: "instructions-strict", group: "language", difficulty: "expert" },
+  { id: "edit-precision", group: "language", difficulty: "expert" },
   { id: "reasoning", group: "reasoning", difficulty: "medium", default: true },
   { id: "logic", group: "reasoning", difficulty: "hard", default: true },
+  { id: "logic-grid", group: "reasoning", difficulty: "expert" },
+  { id: "truth-tellers", group: "reasoning", difficulty: "expert" },
+  { id: "state-tracking", group: "reasoning", difficulty: "expert" },
+  { id: "scheduling", group: "reasoning", difficulty: "expert" },
+  { id: "altered-classics", group: "reasoning", difficulty: "expert" },
+  { id: "policy-rules", group: "reasoning", difficulty: "expert" },
+  { id: "math-multistep", group: "reasoning", difficulty: "expert" },
+  { id: "math-competition", group: "reasoning", difficulty: "expert" },
+  { id: "probability", group: "reasoning", difficulty: "expert" },
+  { id: "table-analysis", group: "reasoning", difficulty: "expert" },
   { id: "code", group: "code", difficulty: "medium", default: true, runsCode: true },
   { id: "code-hard", group: "code", difficulty: "hard", runsCode: true },
   { id: "json-extract", group: "code", difficulty: "hard" },
+  { id: "code-parser", group: "code", difficulty: "expert", runsCode: true },
+  { id: "code-cache", group: "code", difficulty: "expert", runsCode: true },
+  { id: "code-debug", group: "code", difficulty: "expert", runsCode: true },
+  { id: "code-graph", group: "code", difficulty: "expert", runsCode: true },
+  { id: "code-sql", group: "code", difficulty: "expert", runsCode: true },
+  { id: "tool-calling", group: "code", difficulty: "expert" },
+  { id: "json-nested", group: "code", difficulty: "expert" },
+  { id: "unanswerable", group: "trust", difficulty: "hard" },
+  { id: "false-premise", group: "trust", difficulty: "expert" },
+  { id: "grounded-answers", group: "trust", difficulty: "expert" },
+  { id: "error-finding", group: "trust", difficulty: "expert" },
+  { id: "prompt-injection", group: "trust", difficulty: "expert" },
   { id: "long-context", group: "context", difficulty: "hard", default: true },
   { id: "long-context-count", group: "context", difficulty: "hard" },
+  { id: "long-context-multihop", group: "context", difficulty: "expert" },
+  { id: "long-context-updates", group: "context", difficulty: "expert" },
   { id: "vision-scene", group: "vision", difficulty: "medium", vision: true },
   { id: "vision-count", group: "vision", difficulty: "medium", vision: true },
+  { id: "vision-chart", group: "vision", difficulty: "expert", vision: true },
+  { id: "vision-receipt", group: "vision", difficulty: "expert", vision: true },
+  { id: "vision-grid", group: "vision", difficulty: "expert", vision: true },
 ];
-export const PROMPT_GROUPS = ["language", "reasoning", "code", "context", "vision"];
+export const PROMPT_GROUPS = ["language", "reasoning", "code", "trust", "context", "vision"];
 export const DEFAULT_PROMPTS = PROMPTS.filter((p) => p.default).map((p) => p.id);
+// El examen exigente: solo el tramo experto, para saber hasta dónde llega un modelo.
+export const EXPERT_PROMPTS = PROMPTS.filter((p) => p.difficulty === "expert").map((p) => p.id);
 const PROMPT_ORDER = new Map(PROMPTS.map((p, i) => [p.id, i]));
 export const sortPrompts = (ids) =>
   [...ids].sort((a, b) => (PROMPT_ORDER.get(a) ?? 99) - (PROMPT_ORDER.get(b) ?? 99));

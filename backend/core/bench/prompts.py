@@ -28,11 +28,27 @@ class Check(BaseModel):
     - `regex`   : la respuesta casa un patrón (cumplimiento de formato exacto).
     - `absent`  : NINGUNO de los términos de `of` aparece — trampas: cifras señuelo, datos
                   que no están en la fuente, respuestas al distractor. Castiga alucinar.
+    - `answer`  : la respuesta FINAL bajo una clave («Q1: 42»), que se compara entera. Manda la
+                  última línea con esa clave: el modelo puede pensar en voz alta antes, pero
+                  no cobrar por enumerar candidatos («Q1: 41 o 42» falla).
+    - `json`    : la respuesta es JSON y el valor en `path` es `equals`. Compara estructura y
+                  tipo, no cómo está escrito.
+    - `count`   : el patrón aparece entre `min` y `max` veces (palabras, líneas, repeticiones).
     """
 
-    kind: str  # any | number | order | regex | absent
+    kind: str  # any | number | order | regex | absent | answer | json | count
     of: list[str] | list[list[str]] | None = None
-    value: str | None = None  # `number`
+    value: str | None = None  # `number` y `answer` numérico
+    key: str | None = None  # `answer`: clave de la línea final
+    tol: float = 0.0  # `answer`: margen admitido en `value`
+    path: str | None = None  # `json`: ruta («0.args.city», «items.sku=A1»); «» es la raíz
+    equals: Any = None  # `json`: valor exacto (None exige null, no que falte la clave)
+    length: int | None = None  # `json`: en vez de `equals`, nº de elementos o de claves
+    whole: bool = False  # `json`: además, la respuesta entera es ese JSON y nada más
+    min: int = 1  # `count`
+    max: int | None = None  # `count`
+    # Sobre el texto tal cual, distinguiendo mayúsculas y tildes (`regex`, `count`, `absent`).
+    raw: bool = False
     near: list[str] | None = None  # `number`: anclas de asignación
     window: int = 64  # `number`: distancia máxima (chars) entre el número y el ancla
     pattern: str | None = None  # `regex`
@@ -48,7 +64,7 @@ class Prompt(BaseModel):
     prompt: str
     target_tokens: int = 256
     reference: str = ""
-    # Dificultad declarada: easy | medium | hard. Sirve para que la suite no se sature (una
+    # Dificultad declarada: easy | medium | hard | expert. Sirve para que la suite no se sature (una
     # batería donde todo el mundo saca 100 no informa) y para reportar la nota por tramos.
     difficulty: str = "medium"
     # SÚBELA cada vez que cambie el enunciado o el baremo. Se persiste con cada resultado:

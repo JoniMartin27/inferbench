@@ -19,6 +19,7 @@ import json
 import os
 import re
 import statistics
+import sys
 import time
 import uuid
 from contextlib import nullcontext
@@ -69,6 +70,12 @@ from core.bench.prompts import (  # noqa: F401
 # motor) y se MIDEN N pasadas reales; las métricas reportadas son la mediana de esas N, con
 # su desviación estándar. Una sola muestra era ruido (sobre todo TTFT). Ajustable por env.
 MEASURE_ITERS = max(1, int(os.environ.get("INFERBENCH_BENCH_ITERS", "3")))
+# Caracteres de cada respuesta que se guardan (`runSummary.js` lo repite). Tiene que caber entera
+# la más larga: la respuesta final va en las últimas líneas, y `audit_scoring.py` re-puntúa esto.
+OUTPUT_LIMIT = 24000
+# El acierto sale de la primera pasada; las demás solo miden velocidad y con esto les sobra. Sin
+# el tope, un problema con desarrollo escribía cuatro veces miles de tokens.
+SPEED_PASS_TOKENS = 512
 WARMUP_ENABLED = os.environ.get("INFERBENCH_BENCH_NO_WARMUP") not in ("1", "true", "True")
 
 
@@ -114,6 +121,10 @@ DEFAULT_BASE_URLS: dict[str, str] = {
 }
 
 API_ENGINES = {"openai", "anthropic", "openrouter", "nvidia"}
+
+# Rechazan la petición si entrada + `max_tokens` no caben en el contexto. llama.cpp y Ollama
+# generan hasta llenarlo: recortarles el tope solo cortaría respuestas que sí cabían.
+STRICT_CONTEXT_ENGINES = {"vllm", "sglang", "tgi"}
 
 # En las APIs no hay un modo común de apagarlo (los Claude y GPT actuales contestan 400), y lo
 # que razonan cuenta dentro del tope de tokens: se les deja sitio aparte de la respuesta.
@@ -187,6 +198,33 @@ def supports_vision(engine: str, model: Model | None, local_path: str | None = N
 
 # Lo que nunca se guarda en el historial: la clave del motor y la del juez.
 SECRETOS = {"api_key": True, "judge": {"api_key"}}
+
+
+def _tokens_estimados(text: str) -> int:
+    """Tokens de `text` tirando por alto, sin cargar el tokenizador del modelo.
+
+    Cada cifra y cada signo cuenta uno, y las palabras uno por cada cinco letras: dividir los
+    caracteres por un número fijo se quedaba corto en las tablas y se pasaba en los textos.
+    """
+    palabras = sum((len(w) + 4) // 5 for w in re.findall(r"[^\W\d_]+", text))
+    return palabras + len(re.findall(r"\d|_|[^\w\s]|\n", text))
+
+
+def _hueco(prompt: Prompt, ctx: Any) -> int:
+    """Tokens que quedan en un contexto de `ctx` para contestar a `prompt`.
+
+    Para `STRICT_CONTEXT_ENGINES`, cuyo contexto por defecto (4096) es menor que el tope de
+    un problema con desarrollo.
+    """
+    try:
+        ctx = int(ctx or 0)
+    except (TypeError, ValueError):
+        ctx = 0
+    if ctx <= 0:
+        return sys.maxsize
+    entrada = _tokens_estimados(f"{prompt.system}\n{_prompt_user_text(prompt)}")
+    # 128 para la plantilla de chat y el error de la estimación; una imagen ronda los 1000.
+    return max(16, ctx - entrada - 128 - (1000 if prompt.image else 0))
 
 
 class BenchmarkRequest(BaseModel):
@@ -456,6 +494,8 @@ async def _stream_openai_chat(
                         first = False
                     else:
                         yield ("token", content)
+                if not first and choice.get("finish_reason") == "length":
+                    yield ("cut", None)
                 # llama-server adjunta su medición INTERNA exacta en el chunk final
                 # (predicted_per_second/prompt_per_second). Es mucho más precisa que
                 # cronometrar desde el cliente (sin jitter de HTTP por token).
@@ -535,8 +575,8 @@ async def _stream_anthropic_chat(
                 motivo = (evt.get("delta") or {}).get("stop_reason")
                 if motivo == "refusal":
                     raise RuntimeError("the model declined to answer")
-                if motivo == "max_tokens" and first:
-                    yield ("reasoning", None)
+                if motivo == "max_tokens":
+                    yield ("reasoning" if first else "cut", None)
             elif etype == "error":
                 # Error a mitad de stream (rate limit, overloaded…). NO tragarlo:
                 # propagarlo para que el run se marque como error real, no como
@@ -1338,13 +1378,20 @@ class BenchmarkRunner:
             await self.emit({"type": "engine.ready", "base_url": self.base_url})
 
     async def _one_pass(
-        self, prompt: Prompt, headers: dict[str, str], model_for_engine: str, *, measure: bool
+        self,
+        prompt: Prompt,
+        headers: dict[str, str],
+        model_for_engine: str,
+        *,
+        measure: bool,
+        speed_only: bool = False,
     ) -> dict[str, Any]:
         """Una sola generación completa. Devuelve métricas crudas de ESA pasada.
 
         Usa los timings INTERNOS del motor (llama-server) cuando los expone — exactos, sin
         jitter de HTTP — y cae a la medición desde el cliente si no (APIs cloud, ollama…).
         `measure=False` es un warmup: no emite progreso y su resultado se descarta.
+        `speed_only`: la respuesta no se va a puntuar, así que se corta en SPEED_PASS_TOKENS.
         """
         t0 = t_last = time.perf_counter()
         ttft_ms: int | None = None
@@ -1356,11 +1403,19 @@ class BenchmarkRunner:
         server_prefill_tps: float | None = None
         error = ""
         reasoned = False
+        cut = False
 
         # Anthropic tiene API propia (no OpenAI-compatible); el resto van por /v1/chat/completions
         sampling = self.req.sampling
         if self.is_api:
             sampling = {"max_tokens": prompt.target_tokens + API_THINKING_TOKENS, **sampling}
+        else:
+            tope = sampling.get("max_tokens") or prompt.target_tokens
+            if speed_only:
+                tope = min(tope, SPEED_PASS_TOKENS)
+            if self.req.engine in STRICT_CONTEXT_ENGINES:
+                tope = min(tope, _hueco(prompt, (self.resolved_opts or {}).get("contextLen")))
+            sampling = {**sampling, "max_tokens": tope}
         args = (self.base_url, model_for_engine, prompt, sampling, headers, self._client)
         if self.req.engine == "anthropic":
             stream = _stream_anthropic_chat(*args)
@@ -1408,6 +1463,8 @@ class BenchmarkRunner:
                             )
                 elif kind == "reasoning":
                     reasoned = True
+                elif kind == "cut":
+                    cut = True
                 elif kind == "timings":
                     # Medición interna del motor: predicted = decode, prompt = prefill.
                     if isinstance(data, dict):
@@ -1435,6 +1492,7 @@ class BenchmarkRunner:
             "vram_peak": vram_peak,
             "error": error,
             "reasoned": reasoned,
+            "cut": cut,
         }
 
     async def _pass_or_cancel(self, *args: Any, **kw: Any) -> dict[str, Any] | None:
@@ -1480,7 +1538,9 @@ class BenchmarkRunner:
         # tokens de verdad sin aportar — la latencia cloud no tiene caché frío local.
         if WARMUP_ENABLED and not self.is_api and not self.cancelled.is_set():
             await self.emit({"type": "phase", "phase": "warmup"})
-            await self._pass_or_cancel(prompt, headers, model_for_engine, measure=False)
+            await self._pass_or_cancel(
+                prompt, headers, model_for_engine, measure=False, speed_only=True
+            )
 
         # N pasadas medidas → mediana + desviación. Si una falla, paramos (no insistir).
         samples: list[dict[str, Any]] = []
@@ -1492,7 +1552,14 @@ class BenchmarkRunner:
                 await self.emit(
                     {"type": "phase", "phase": "sample", "iter": i + 1, "iters": MEASURE_ITERS}
                 )
-            res = await self._pass_or_cancel(prompt, headers, model_for_engine, measure=True)
+            res = await self._pass_or_cancel(
+                prompt,
+                headers,
+                model_for_engine,
+                measure=True,
+                # A un modelo que razona, el tope lo cortaría antes de escribir nada que medir.
+                speed_only=bool(samples) and not samples[0].get("reasoned"),
+            )
             if res is None:
                 break
             last = res
@@ -1542,9 +1609,10 @@ class BenchmarkRunner:
             method = "code-exec"
         elif prompt.checks:
             # Comprobaciones ponderadas: orden, asignación numérica, formato y señuelos.
-            quality = _quality_checks(output, prompt.checks)
+            # En un hilo: con una respuesta larga, las expresiones regulares no son instantáneas.
+            quality = await asyncio.to_thread(_quality_checks, output, prompt.checks)
             method = "checks"
-            fallos = _failed_checks(output, prompt.checks)
+            fallos = await asyncio.to_thread(_failed_checks, output, prompt.checks)
         elif prompt.keywords:
             # Checklist de atributos (p.ej. ground-truth de una imagen): mide corrección
             # de verdad, no solo solapamiento de tokens con una frase de referencia.
@@ -1553,6 +1621,16 @@ class BenchmarkRunner:
         else:
             quality = _quality_heuristic(output, prompt.reference)
             method = "heuristic"
+        # Cortada no es lo mismo que equivocada: que se sepa.
+        if samples and samples[0].get("cut"):
+            fallos.insert(0, f"answer cut at {token_count} tokens")
+            await self.emit(
+                {
+                    "type": "log",
+                    "level": "warn",
+                    "text": f"{prompt.id}: answer cut at the {token_count}-token limit",
+                }
+            )
         judge_mode = (self.req.judge or {}).get("mode", "heuristic")
         verifiable = bool(prompt.keywords or prompt.code_tests or prompt.checks)
         # El LLM-judge solo aplica a prompts SIN scorer verificable (no a checklist/código).
@@ -1598,7 +1676,7 @@ class BenchmarkRunner:
             quality=quality,
             cost=0.0,
             ctx_used=token_count,
-            raw_output=output[:4000],
+            raw_output=output[:OUTPUT_LIMIT],
             error=error,
             prefill_tps=round(prefill_tps, 2),
             tps_std=round(tps_std, 2),

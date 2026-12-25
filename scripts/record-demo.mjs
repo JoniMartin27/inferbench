@@ -49,7 +49,7 @@ const startsWith = (text) => new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, 
 
 // Dos modelos en la misma gráfica falsean las dos medidas, y el otro puede ser de alguien.
 // Los motores de Docker no salen aquí con su nombre: hay que mirarlos a mano.
-const ENGINES = /llama-server|sd-server|llama-perplexity|ollama(_llama_server)?(\.exe)?\s*$/i;
+const ENGINES = /llama-server|sd-server|sd-cli|llama-perplexity|ollama(_llama_server)?(\.exe)?\s*$/i;
 const enginesOnGpu = (apps) => apps.split("\n").filter((l) => ENGINES.test(l));
 const QUERY = ["--query-compute-apps=pid,process_name", "--format=csv,noheader"];
 

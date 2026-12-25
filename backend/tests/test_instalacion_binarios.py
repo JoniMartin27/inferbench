@@ -19,6 +19,7 @@ from core import binary_manager as bm
 from engines.llamacpp import LlamaCppEngine
 
 _CUDART = ("cudart64_12.dll", "cublas64_12.dll", "cublasLt64_12.dll")
+_CUDART_LINUX = ("libcudart.so.12", "libcublas.so.12", "libcublasLt.so.12")
 
 _ASSETS_LLAMA = [
     "cudart-llama-{t}-bin-ubuntu-cuda-12.8-x64.tar.gz",
@@ -78,6 +79,8 @@ def _tar(ficheros: dict[str, bytes]) -> bytes:
 
 def _contenido(nombre: str) -> bytes:
     """Paquete verosímil para ese asset. El contenido del exe dice de qué asset salió."""
+    if "ubuntu-cuda" in nombre and nombre.startswith("cudart"):
+        return _tar({f"{nombre.removesuffix('.tar.gz')}/{d}": b"d" for d in _CUDART_LINUX})
     if nombre.startswith("cudart"):
         return _zip({d: nombre.encode() for d in _CUDART})
     servidor = "sd-server" if nombre.startswith("sd-") else "llama-server"
@@ -147,10 +150,13 @@ def gh(monkeypatch, tmp_path):
 
 @pytest.fixture
 def maquina(monkeypatch):
-    def poner(sistema: str, arq: str = "AMD64", nvidia: bool = False) -> None:
+    def poner(
+        sistema: str, arq: str = "AMD64", nvidia: bool = False, marca: str | None = None
+    ) -> None:
         monkeypatch.setattr(bm.platform, "system", lambda: sistema)
         monkeypatch.setattr(bm.platform, "machine", lambda: arq)
-        gpus = [types.SimpleNamespace(vendor="nvidia")] if nvidia else []
+        marca = "nvidia" if nvidia else marca
+        gpus = [types.SimpleNamespace(vendor=marca)] if marca else []
         hw = types.SimpleNamespace(gpus=gpus)
         monkeypatch.setattr("core.hardware.detect_hardware", lambda: hw)
 
@@ -204,6 +210,92 @@ async def test_sdcpp_elige_el_asset_de_cada_plataforma(gh, maquina, sistema, arq
     exe = await bm.install_stablediffusion()
     assert exe.read_bytes().decode() == esperado
     assert bm.stablediffusion_fully_installed()
+
+
+@pytest.mark.parametrize(
+    ("sistema", "arq", "marca", "llama", "sd"),
+    [
+        ("Windows", "AMD64", "amd", "win-vulkan-x64", "win-vulkan-x64"),
+        ("Windows", "AMD64", "intel", "win-vulkan-x64", "win-vulkan-x64"),
+        ("Windows", "ARM64", None, "win-cpu-arm64", "win-cpu-x64"),
+        ("Linux", "x86_64", "nvidia", "ubuntu-cuda-12.8-x64", "24.04-x86_64-vulkan"),
+        ("Linux", "x86_64", "amd", "ubuntu-vulkan-x64", "24.04-x86_64-vulkan"),
+        ("Linux", "aarch64", "amd", "ubuntu-vulkan-arm64", None),
+    ],
+)
+async def test_cada_grafica_baja_la_version_que_la_aprovecha(
+    gh, maquina, sistema, arq, marca, llama, sd
+):
+    maquina(sistema, arq, marca=marca)
+    gh.release("b2", _ASSETS_LLAMA)
+    exe = await bm.install_llamacpp()
+    assert exe.read_bytes().decode().startswith(f"llama-b2-bin-{llama}.")
+    assert bm.llamacpp_fully_installed()
+    if (sistema, marca) == ("Linux", "nvidia"):
+        assert all((exe.parent / lib).is_file() for lib in _CUDART_LINUX)
+    gh.releases.clear()
+    gh.release("m2", _ASSETS_SD)
+    if sd:
+        assert f"{sd}.zip" in (await bm.install_stablediffusion()).read_bytes().decode()
+        assert bm.stablediffusion_fully_installed()
+
+
+async def test_si_la_release_no_trae_cuda_para_linux_se_usa_vulkan(gh, maquina):
+    maquina("Linux", "x86_64", nvidia=True)
+    gh.release("b1", [a for a in _ASSETS_LLAMA if "cuda" not in a])
+    assert b"ubuntu-vulkan-x64" in (await bm.install_llamacpp()).read_bytes()
+    assert bm.llamacpp_fully_installed()  # no se vuelve a buscar en cada arranque
+
+
+@pytest.mark.parametrize("marcador", ['{"wanted_cuda": false}', None])
+def test_la_version_de_cpu_se_cambia_si_ahora_hay_una_amd(gh, maquina, marcador):
+    """Lo que tienen instalado hoy quienes usan una AMD o Linux: el motor sin acelerar."""
+    maquina("Linux", "x86_64", marca="amd")
+    d = bm._llamacpp_dir()
+    d.mkdir(parents=True)
+    bm.llamacpp_binary_path().write_bytes(b"viejo")
+    bm.llamacpp_binary_path().chmod(0o755)
+    assert bm.llamacpp_fully_installed()  # sin nada más: lo compiló el usuario
+    (d / "libggml-cpu-haswell.so").write_bytes(b"")
+    if marcador:
+        (d / bm._MARKER_NAME).write_text(marcador, "utf-8")
+    assert not bm.llamacpp_fully_installed()
+    maquina("Linux", "x86_64")
+    assert bm.llamacpp_fully_installed()
+
+
+def test_una_nvidia_ya_instalada_no_se_vuelve_a_bajar(gh, maquina):
+    maquina("Windows", nvidia=True)
+    d = bm._llamacpp_dir()
+    d.mkdir(parents=True)
+    bm.llamacpp_binary_path().write_bytes(b"x")
+    bm.llamacpp_binary_path().chmod(0o755)
+    (d / bm._MARKER_NAME).write_text('{"wanted_cuda": true}', "utf-8")
+    assert bm.llamacpp_fully_installed()
+
+
+@pytest.mark.parametrize(
+    ("salida", "codigo", "esperado"),
+    [
+        (
+            b"load_backend: loaded Vulkan backend\nAvailable devices:\n"
+            b"  Vulkan0: AMD Radeon RX 7800 XT (RADV NAVI32) (16368 MiB, 15360 MiB free)\n"
+            b"  Vulkan1: AMD Radeon Graphics (31744 MiB, 30720 MiB free)\n",
+            0,
+            [(16368 / 1024, 15.0), (31.0, 30.0)],
+        ),
+        (b"Available devices:\n", 0, []),
+        (b"error: unknown argument: --list-devices", 1, None),
+    ],
+)
+def test_la_memoria_libre_la_dice_el_motor(gh, maquina, monkeypatch, salida, codigo, esperado):
+    maquina("Linux", marca="amd")
+    assert bm.llamacpp_devices() is None  # sin instalar no hay a quién preguntar
+    bm._llamacpp_dir().mkdir(parents=True)
+    bm.llamacpp_binary_path().write_bytes(b"x")
+    r = types.SimpleNamespace(stdout=b"", stderr=salida, returncode=codigo)
+    monkeypatch.setattr(bm.subprocess, "run", lambda *a, **k: r)
+    assert bm.llamacpp_devices() == esperado
 
 
 async def test_sdcpp_acepta_el_nombre_antiguo_avx2(gh, maquina):

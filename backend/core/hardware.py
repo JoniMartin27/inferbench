@@ -6,10 +6,12 @@ import json
 import os
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 from collections.abc import Sequence
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 import psutil
@@ -20,6 +22,20 @@ GpuVendor = Literal["nvidia", "amd", "apple", "intel", "unknown"]
 
 # Parte de la RAM unificada que la GPU de un Mac puede usar.
 APPLE_GPU_RAM_FRACTION = 0.7
+
+# Por debajo, una AMD o Intel es la gráfica integrada del procesador: su memoria es la RAM.
+MIN_DEDICATED_GB = 3.5
+
+# Lo que se deja libre en cada tarjeta para el contexto de CUDA o Vulkan y para el escritorio.
+NATIVE_MARGIN_GB = 0.8
+
+# Los que cargan el modelo en una sola tarjeta aunque haya más. llama.cpp y Ollama lo reparten.
+SINGLE_GPU_ENGINES = {"vllm", "sglang", "tgi", "stablediffusion"}
+# Las imágenes de Docker que descargamos son las de CUDA.
+NVIDIA_ONLY_ENGINES = {"vllm", "sglang", "tgi"}
+
+# «AMD Radeon(TM) 8060S Graphics» va dentro del procesador; una «Radeon RX 7800 XT», no.
+_AMD_INTEGRADA = re.compile(r"(?i)graphics\W*$")
 
 
 class GPUInfo(BaseModel):
@@ -52,9 +68,29 @@ class HardwareInfo(BaseModel):
         """La VRAM sale de la misma RAM (Apple Silicon): no se pueden sumar."""
         return bool(self.gpus) and self.gpus[0].vendor == "apple"
 
+    @property
+    def _extra_gpus(self) -> list[GPUInfo]:
+        """Las demás de la marca de la principal: entre ellas reparte llama.cpp las capas."""
+        if self.unified_memory:
+            return []
+        return [g for g in self.gpus[1:] if g.vendor == self.gpus[0].vendor]
+
+    @computed_field
+    @property
+    def total_vram_gb(self) -> float:
+        """VRAM de todas las gráficas que trabajan juntas."""
+        return round(self.primary_vram_gb + sum(g.vram_gb for g in self._extra_gpus), 2)
+
     @computed_field
     @property
     def usable_vram_gb(self) -> float:
+        """Lo que puede ocupar un modelo entre todas ellas, sin lo que se queda la pantalla."""
+        # La pantalla cuelga de una; en las demás solo se aparta lo que gasta el propio motor.
+        extra = sum(max(0.0, g.vram_gb - max(0.5, g.vram_gb * 0.05)) for g in self._extra_gpus)
+        return round(self.usable_primary_gb + extra, 2)
+
+    @property
+    def usable_primary_gb(self) -> float:
         """VRAM que puede ocupar un modelo: la de la tarjeta menos lo que se queda la pantalla.
 
         Con la total, un modelo de 7,6 GB salía «ok» en una gráfica de 8 GB y luego arrancaba
@@ -190,9 +226,118 @@ def _detect_amd() -> list[GPUInfo]:
         return []
 
 
+_PCI_VENDORS: dict[int, GpuVendor] = {0x1002: "amd", 0x8086: "intel"}
+
+
+def _windows_adapters() -> list[tuple[str, str, str]]:
+    """(nombre, id PCI, clave del registro) de cada adaptador de vídeo que hay ahora puesto."""
+    import ctypes
+    from ctypes import wintypes
+
+    class DisplayDevice(ctypes.Structure):
+        _fields_ = [
+            ("cb", wintypes.DWORD),
+            ("DeviceName", wintypes.WCHAR * 32),
+            ("DeviceString", wintypes.WCHAR * 128),
+            ("StateFlags", wintypes.DWORD),
+            ("DeviceID", wintypes.WCHAR * 128),
+            ("DeviceKey", wintypes.WCHAR * 128),
+        ]
+
+    out = []
+    dev = DisplayDevice(cb=ctypes.sizeof(DisplayDevice))
+    while ctypes.windll.user32.EnumDisplayDevicesW(None, len(out), ctypes.byref(dev), 0):
+        out.append((dev.DeviceString, dev.DeviceID, dev.DeviceKey))
+    return out
+
+
+def _windows_vram_gb(clave: str) -> float:
+    """La memoria propia que declara el driver. WMI no sirve: su campo no pasa de 4 GB."""
+    import winreg
+
+    ruta = re.sub(r"(?i)^\\registry\\machine\\", "", clave)
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, ruta) as k:
+            valor, _ = winreg.QueryValueEx(k, "HardwareInformation.qwMemorySize")
+    except OSError:
+        return 0.0
+    if isinstance(valor, bytes):
+        valor = int.from_bytes(valor, "little")
+    return round(valor / (1024**3), 2)
+
+
+def _detect_windows() -> list[GPUInfo]:
+    """AMD e Intel en Windows, sin instalar nada: lo que dice el driver de cada una."""
+    if platform.system() != "Windows":
+        return []
+    gpus: dict[str, GPUInfo] = {}
+    try:
+        for nombre, pci, clave in _windows_adapters():
+            m = re.search(r"(?i)VEN_([0-9A-F]{4})", pci)
+            marca = _PCI_VENDORS.get(int(m[1], 16)) if m else None
+            tarjeta = clave.rsplit("\\", 1)[0].lower()  # hay una entrada por salida de vídeo
+            if marca and tarjeta not in gpus:
+                gpus[tarjeta] = GPUInfo(
+                    vendor=marca, name=nombre, vram_gb=_windows_vram_gb(clave), index=len(gpus)
+                )
+    except Exception as e:
+        logger.debug(f"no se pudieron leer los adaptadores de vídeo: {e}")
+    return list(gpus.values())
+
+
+_DRM = Path("/sys/class/drm")
+
+
+def _lspci_name(slot: str) -> str | None:
+    """«Radeon RX 7800 XT» a partir de la dirección PCI, si está lspci."""
+    if not shutil.which("lspci"):
+        return None
+    try:
+        out = subprocess.run(
+            ["lspci", "-mm", "-s", slot], capture_output=True, text=True, timeout=5
+        )
+        nombre = shlex.split(out.stdout)[3]
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return None
+    m = re.search(r"\[(.+)\]", nombre)
+    return m[1] if m else nombre
+
+
+def _detect_sysfs() -> list[GPUInfo]:
+    """AMD e Intel en Linux, por lo que publica el núcleo: no hace falta ROCm."""
+    if platform.system() != "Linux":
+        return []
+    gpus: list[GPUInfo] = []
+    for tarjeta in sorted(_DRM.glob("card[0-9]*")):
+        dev = tarjeta / "device"
+        try:
+            marca = _PCI_VENDORS.get(int((dev / "vendor").read_text(), 16))
+            if "-" in tarjeta.name or not marca:  # card0-HDMI-A-1 es una salida
+                continue
+            if marca == "amd":
+                octetos = int((dev / "mem_info_vram_total").read_text())
+            else:
+                # Intel no la publica; en una Arc la ventana PCI abarca toda la memoria, y en
+                # una integrada son 256 MB.
+                octetos = (dev / "resource2").stat().st_size
+        except (OSError, ValueError):
+            continue
+        gpus.append(
+            GPUInfo(
+                vendor=marca,
+                name=_lspci_name(dev.resolve().name)
+                or f"{'AMD' if marca == 'amd' else 'Intel'} GPU",
+                vram_gb=round(octetos / (1024**3), 2),
+                index=len(gpus),
+            )
+        )
+    return gpus
+
+
 def _detect_apple() -> list[GPUInfo]:
     """Apple Silicon: GPU comparte memoria con la RAM (unified memory)."""
-    if platform.system() != "Darwin":
+    # En un Mac con Intel la gráfica no comparte memoria ni la aprovechan los motores.
+    if platform.system() != "Darwin" or platform.machine().lower() not in ("arm64", "aarch64"):
         return []
     try:
         out = subprocess.run(
@@ -227,7 +372,14 @@ def _detect_static() -> tuple[CPUInfo, tuple[GPUInfo, ...]]:
     cpu = _detect_cpu()
     gpus: list[GPUInfo] = []
     gpus.extend(_detect_nvidia())
-    gpus.extend(_detect_amd())
+    otras = _detect_windows() or _detect_sysfs()
+    if not any(g.vendor == "amd" for g in otras):
+        otras += _detect_amd()
+    otras = [g for g in otras if g.vram_gb >= MIN_DEDICATED_GB]
+    aparte = [g for g in otras if g.vendor != "amd" or not _AMD_INTEGRADA.search(g.name)]
+    # Una integrada con memoria reservada (Ryzen AI Max) sirve sola; llama.cpp la ignora si hay
+    # una dedicada.
+    gpus.extend(aparte or otras)
     gpus.extend(_detect_apple())
     return cpu, tuple(gpus)
 
@@ -263,6 +415,17 @@ def detect_hardware() -> HardwareInfo:
         gpus=gpus,
         primary_vram_gb=primary.vram_gb if primary else 0.0,
     )
+
+
+def llamacpp_accelerator() -> Literal["cuda", "vulkan", "cpu"]:
+    """Con qué puede acelerar llama.cpp en este equipo (en un Mac va incluido en su binario).
+
+    Vulkan y no ROCm ni SYCL para AMD e Intel: vale con el driver normal de cualquiera de ellas.
+    """
+    marcas = {g.vendor for g in detect_hardware().gpus}
+    if "nvidia" in marcas:
+        return "cuda"
+    return "vulkan" if marcas & {"amd", "intel"} else "cpu"
 
 
 # ---- Seguridad de VRAM para motores Docker (vLLM/SGLang/TGI) ----
@@ -322,10 +485,30 @@ def gpu_memory_gb() -> tuple[float, float]:
     return round(mem.free / (1024**3), 2), round(mem.total / (1024**3), 2)
 
 
+def _nvml_extra_mem() -> list:
+    """La memoria de las demás NVIDIA, que también usan llama.cpp y Ollama."""
+    if _nvml_handle() is None:
+        return []
+    try:
+        import pynvml  # type: ignore
+
+        todas = [g for g in _detect_static()[1] if g.vendor == "nvidia"]
+        principal = _primary_gpu(todas)
+        return [
+            pynvml.nvmlDeviceGetMemoryInfo(pynvml.nvmlDeviceGetHandleByIndex(g.index))
+            for g in todas
+            if g is not principal
+        ]
+    except Exception:
+        return []
+
+
 def gpu_used_gb() -> float:
-    """VRAM usada de la GPU principal en GiB (para el pico durante un benchmark). 0 si no hay NVIDIA."""
+    """VRAM usada entre todas las NVIDIA, en GiB (para el pico de una medición). 0 si no hay."""
     mem = _nvml_mem()
-    return round(mem.used / (1024**3), 2) if mem is not None else 0.0
+    if mem is None:
+        return 0.0
+    return round((mem.used + sum(m.used for m in _nvml_extra_mem())) / (1024**3), 2)
 
 
 def gpu_display_reserve_gb(total_gb: float) -> float:
@@ -369,14 +552,16 @@ def native_vram_budget_gb() -> float:
     free, total = gpu_memory_gb()
     if total <= 0:
         return 0.0
-    margen = 0.8
+    margen = NATIVE_MARGIN_GB
     env = os.environ.get("INFERBENCH_NATIVE_VRAM_MARGIN_GB")
     if env is not None:
         try:
             margen = max(0.0, float(env))
         except ValueError:
             pass
-    return round(max(0.0, min(free, total) - margen), 2)
+    # El motor necesita su margen en cada una de las tarjetas.
+    extra = sum(max(0.0, m.free / (1024**3) - margen) for m in _nvml_extra_mem())
+    return round(max(0.0, min(free, total) - margen) + extra, 2)
 
 
 def safe_gpu_fraction() -> float:

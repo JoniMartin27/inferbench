@@ -13,8 +13,9 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from . import compat
+from . import binary_manager, compat
 from .hardware import (
+    NATIVE_MARGIN_GB,
     HardwareInfo,
     detect_hardware,
     gpu_memory_gb,
@@ -79,6 +80,7 @@ _STATUS_RANK: dict[str, int] = {"ok": 0, "moe": 1, "partial": 2, "cpu": 3, "disk
 class OptimizeRequest(BaseModel):
     engine: str
     model_id: str
+    quality_floor: bool = False  # sin bajar de la calidad recomendada
 
 
 class OptimalConfig(BaseModel):
@@ -99,17 +101,33 @@ def _is_api(engine_id: str) -> bool:
     return engine_id in {"openai", "anthropic", "openrouter", "nvidia"}
 
 
-def quants_above_floor(engine_id: str, floor: str | None) -> list[str]:
+def model_quants(engine_id: str, model: Model | None) -> list[str]:
+    """Las versiones entre las que elegir para este modelo, de más a menos calidad.
+
+    De un modelo leído de Hugging Face se saben las que hay publicadas. Las de 16 bits solo se
+    proponen si no hay otras: ocupan el doble que Q8_0 y no contestan mejor.
+    """
+    if engine_id == "llamacpp" and model and model.hf_gguf and model.hf_gguf.files:
+        todas = list(model.hf_gguf.files)
+        return [q for q in todas if (compat.quant_factor(q) or 0) < 1.9] or todas
+    return list(ENGINE_QUANTS.get(engine_id, ENGINE_QUANTS["llamacpp"]))
+
+
+def quants_above_floor(engine_id: str, floor: str | None, model: Model | None = None) -> list[str]:
     """Las cuantizaciones del motor hasta `floor` incluido (van de mayor a menor calidad).
 
     `floor=None` devuelve la lista entera. Si `floor` no está en la lista del motor se
     devuelve entera también: es preferible recomendar algo a no recomendar nada por una
     errata en el nombre del quant.
     """
-    quants = ENGINE_QUANTS.get(engine_id, ENGINE_QUANTS["llamacpp"])
+    quants = model_quants(engine_id, model)
     if not floor:
-        return list(quants)
+        return quants
     objetivo = floor.lower()
+    if model and model.hf_gguf and model.hf_gguf.files:
+        # Q4_K_S o Q4_0 están a la altura de Q4_K_M; IQ4_XS y las de 3 bits, no.
+        # Si solo se publica muy comprimido, eso es lo que hay: mejor que decir que no cabe.
+        return [q for q in quants if (compat.quant_factor(q) or 0) > 0.52] or quants
     for i, q in enumerate(quants):
         if q.lower() == objetivo:
             return list(quants[: i + 1])
@@ -149,10 +167,13 @@ def get_optimal_config(
         )
 
     hw = hw or detect_hardware()
-    snap = compat.HardwareSnapshot.from_hardware(hw)
+    snap = compat.HardwareSnapshot.from_hardware(hw, engine_id)
     if quants is None:
-        quants = quants_above_floor(engine_id, quant_floor)
+        quants = quants_above_floor(engine_id, quant_floor, model)
     kv_pref = ENGINE_KV_PREFERENCE.get(engine_id, ["f16"])
+    piso = QUALITY_FLOOR.get(engine_id)
+    if model.hf_gguf and model.hf_gguf.files:
+        piso = quants_above_floor(engine_id, piso, model)[-1]
 
     rationale: list[str] = [f"Hardware: {hw.primary_vram_gb}GB VRAM + {hw.ram_gb}GB RAM"]
 
@@ -238,10 +259,11 @@ def get_optimal_config(
                 # Preferimos status='ok' o 'moe' sobre 'partial' sobre 'cpu' sobre 'disk'
                 if best is None or _STATUS_RANK.get(status, 9) < _STATUS_RANK.get(best.status, 9):
                     best = cfg
-                elif status == best.status == "partial" and quant == QUALITY_FLOOR.get(engine_id):
+                elif status == best.status and status in {"partial", "disk"} and quant == piso:
                     # Repartido con la RAM manda cuánto queda en la gráfica: la versión más ligera
                     # sin bajar de la calidad recomendada, no la de más calidad (un 12B a Q8_0
-                    # dejaría 7 de sus 40 capas en una tarjeta de 8 GB).
+                    # dejaría 7 de sus 40 capas en una tarjeta de 8 GB). Y si ni así cabe, la que
+                    # menos se queda leyendo del disco.
                     if best.quant != quant:
                         best = cfg
                 if status in {"ok", "moe"}:
@@ -275,9 +297,10 @@ def quant_candidates(
     `QUALITY_FLOOR` del motor) van siempre al final, como último recurso.
     """
     hw = hw or detect_hardware()
+    model = get_model(model_id)
     piso = quant_floor or QUALITY_FLOOR.get(engine_id)
-    todas = quants_above_floor(engine_id, None)
-    sobre_piso = set(quants_above_floor(engine_id, piso))
+    todas = quants_above_floor(engine_id, None, model)
+    sobre_piso = set(quants_above_floor(engine_id, piso, model))
     kv_pref = ENGINE_KV_PREFERENCE.get(engine_id, ["f16"])
 
     filas: list[tuple[tuple[bool, int, int, int], OptimalConfig]] = []
@@ -290,7 +313,7 @@ def quant_candidates(
         # la más ligera de las que no bajan del piso).
         rango = 0 if cfg.status in {"ok", "moe"} else _STATUS_RANK.get(cfg.status, 9)
         kv = kv_pref.index(cfg.kv_cache) if cfg.kv_cache in kv_pref else len(kv_pref)
-        ligera_primero = cfg.status == "partial" and piso and quant in sobre_piso
+        ligera_primero = cfg.status in {"partial", "disk"} and piso and quant in sobre_piso
         filas.append(((quant not in sobre_piso, rango, kv, -i if ligera_primero else i), cfg))
     return [cfg for _, cfg in sorted(filas, key=lambda f: f[0])]
 
@@ -725,6 +748,29 @@ class LaunchPlan(BaseModel):
     vram_budget_gb: float | None = None  # None = sin medida de VRAM libre
 
 
+def _libre_sin_nvidia(hw: HardwareInfo) -> float | None:
+    """VRAM libre de las AMD o Intel, que solo sabe decir el propio motor. None si no aplica."""
+    if not hw.gpus or hw.unified_memory or hw.gpus[0].vendor == "nvidia":
+        return None
+    vistas = binary_manager.llamacpp_devices()
+    if vistas is None:
+        return hw.usable_vram_gb
+    libre = 0.0
+    for gpu in hw.gpus:
+        # La integrada también sale en la lista, con la RAM por memoria: se busca cada tarjeta
+        # por su tamaño. La que el motor no ve (falta su driver) no cuenta.
+        suya = min(vistas, key=lambda v: abs(v[0] - gpu.vram_gb), default=None)
+        if suya and abs(suya[0] - gpu.vram_gb) > gpu.vram_gb * 0.15:
+            suya = None
+        if not suya and len(hw.gpus) == 1:
+            # A una integrada con memoria reservada, Vulkan le suma además la RAM compartida.
+            suya = min((v for v in vistas if v[0] > gpu.vram_gb), default=None)
+        if suya:
+            vistas.remove(suya)
+            libre += max(0.0, min(suya[1], gpu.vram_gb) - NATIVE_MARGIN_GB)
+    return round(libre, 2) or 0.01
+
+
 def plan_launch(
     model: Model,
     hw: HardwareInfo,
@@ -752,8 +798,8 @@ def plan_launch(
     if not libre:
         # 0 quiere decir dos cosas: «no se puede medir» o «no queda nada». En la segunda no
         # se puede planificar con la VRAM total.
-        libre = 0.01 if gpu_memory_gb()[1] > 0 else None
-    elif extra_gb:
+        libre = 0.01 if gpu_memory_gb()[1] > 0 else _libre_sin_nvidia(hw)
+    if libre and extra_gb:
         libre = max(0.01, libre - extra_gb)
     moe = _estimate_moe_offload(
         model, snap, quant, vram_budget_gb=libre, context_len=0 if kv_in_ram else ctx

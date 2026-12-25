@@ -278,3 +278,15 @@ async def test_conversar_pide_respuesta_directa(monkeypatch):
 async def test_conversar_explica_una_respuesta_gastada_en_razonar(monkeypatch):
     with pytest.raises(serve.ServeError, match="tokens thinking"):
         await _conversar(monkeypatch, {"content": "", "reasoning_content": "a ver…"})
+
+
+def test_los_tamanos_publicados_cuadran_con_los_parametros():
+    """Un repositorio con dos juegos de la misma versión llegó a contar el doble."""
+    for m in load_models():
+        if not (m.hf_gguf and m.hf_gguf.sizes):
+            continue
+        assert m.hf_gguf.sizes.keys() == m.hf_gguf.files.keys(), m.id
+        for quant, gb in m.hf_gguf.sizes.items():
+            bits = gb * 1024**3 * 8 / (m.params_b * 1e9)
+            assert 0.5 < bits < 17.5, (m.id, quant, round(bits, 1))
+        assert m.size_base_gb / m.params_b < 2.5, m.id

@@ -126,6 +126,7 @@ export function catalogRows(compat, engineId) {
       image,
       // Las cifras de un modelo de imagen salen de una fórmula para texto: no significan nada.
       status: image ? null : realStatus(row.status, row.model, engineId),
+      quant: row.quant, // con la que se ha calculado
       totalGb: image ? null : row.estimated_total_gb,
       maxContext: image ? null : row.max_context,
     };
@@ -211,6 +212,7 @@ const FAMILY_NAMES = {
   lfm: "LFM",
   mimo: "MiMo",
   minicpm: "MiniCPM",
+  minimax: "MiniMax",
   olmo: "OLMo",
   opencoder: "OpenCoder",
   rnj: "RNJ",

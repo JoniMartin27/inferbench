@@ -223,7 +223,8 @@ export function isOnDisk(model, quant, files) {
   const source = model?.hf_gguf;
   if (!files || !source) return null;
   const folder = source.repo.replaceAll("/", "__").toLowerCase();
-  const name = source.file_template.replace("{quant}", quant).toLowerCase();
+  const listed = source.files?.[quant]?.[0];
+  const name = (listed?.split("/").pop() ?? source.file_template.replace("{quant}", quant)).toLowerCase();
   const stem = name.replace(/\.gguf$/, "");
   return files.some((f) => {
     const file = f.filename.toLowerCase();

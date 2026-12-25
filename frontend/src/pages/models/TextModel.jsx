@@ -6,14 +6,25 @@ import { useModelEngines, useOptimize, useQuants } from "../../state/queries.js"
 import { Button, Page } from "../../ui/index.js";
 import { EnginesSection } from "./EnginesSection.jsx";
 import { FactsSection } from "./FactsSection.jsx";
+import { HubNotice, RemoveFromList } from "./HubModel.jsx";
 import { PlanSection } from "./PlanSection.jsx";
 import { RunsSection } from "./RunsSection.jsx";
 import { VerdictSection } from "./VerdictSection.jsx";
 import { VersionsSection } from "./VersionsSection.jsx";
 import { useBestConfigs, useCatalog } from "../../state/catalog.js";
 
+// La mejor configuración sin bajar de la calidad recomendada. Las del catálogo vienen todas juntas;
+// las de un modelo de Hugging Face se piden aparte, porque no se recomienda.
+function useSafeConfig(model) {
+  const fromHub = model.source === "hf";
+  const all = useBestConfigs();
+  const own = useOptimize("llamacpp", model.id, { qualityFloor: true, enabled: fromHub });
+  if (fromHub) return { isPending: own.isPending, data: own.data?.config };
+  return { isPending: all.isPending, data: all.data?.find((r) => r.model.id === model.id)?.config };
+}
+
 function usePlan(model) {
-  const safe = useBestConfigs();
+  const safe = useSafeConfig(model);
   const best = useOptimize("llamacpp", model.id);
   const versions = useQuants({
     engine: "llamacpp",
@@ -32,7 +43,7 @@ function usePlan(model) {
       ? null
       : planFor({
           model,
-          safe: safe.data?.find((r) => r.model.id === model.id)?.config,
+          safe: safe.data,
           best: best.data?.config,
           versions: list,
         }),
@@ -93,12 +104,14 @@ export function TextModel({ model, frame }) {
         </>
       }
     >
+      {model.source === "hf" && <HubNotice model={model} />}
       <VerdictSection model={model} row={row} query={catalog} plan={plan} />
       <PlanSection model={model} plan={plan} pending={pending} error={error} onRetry={retry} other={other} />
       <VersionsSection model={model} query={versions} recommended={plan?.config.engine === "llamacpp" ? plan.quant : null} />
       <EnginesSection model={model} query={pending || ollamaCatalog.isPending ? { isPending: true } : enginesQuery} rows={engines} />
       <RunsSection model={model} />
       <FactsSection model={model} />
+      {model.source === "hf" && <RemoveFromList model={model} />}
     </Page>
   );
 }

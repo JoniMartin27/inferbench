@@ -18,10 +18,12 @@ export const keys = {
   engines: ["engines"],
   engineLogs: (id) => ["engines", id, "logs"],
   models: ["models"],
+  hubSearch: (params) => ["hub", "search", params],
+  hubModel: (id) => ["hub", "model", id],
   localModels: ["local-models"],
   modelDirs: ["model-dirs"],
   compat: (params) => ["compat", params],
-  optimize: (engine, modelId) => ["optimize", engine, modelId],
+  optimize: (engine, modelId, floor) => ["optimize", engine, modelId, floor],
   recommendations: ["recommendations"],
   quants: (params) => ["quants", params],
   modelEngines: (modelId) => ["model-engines", modelId],
@@ -79,11 +81,12 @@ export const useCompat = (params, { enabled = true } = {}) =>
     placeholderData: (previous) => previous, // al cambiar un ajuste la lista no parpadea
   });
 
-export const useOptimize = (engine, modelId) =>
+// qualityFloor: sin bajar de la calidad recomendada.
+export const useOptimize = (engine, modelId, { qualityFloor = false, enabled = true } = {}) =>
   useQuery({
-    queryKey: keys.optimize(engine, modelId),
-    queryFn: () => api.optimize(engine, modelId),
-    enabled: !!engine && !!modelId,
+    queryKey: keys.optimize(engine, modelId, qualityFloor),
+    queryFn: () => api.optimize(engine, modelId, qualityFloor),
+    enabled: enabled && !!engine && !!modelId,
     staleTime: 60_000,
   });
 

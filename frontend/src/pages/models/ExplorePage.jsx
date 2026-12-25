@@ -15,6 +15,7 @@ import {
   readFilters,
   writeFilters,
 } from "../../lib/catalog.js";
+import { DEFAULT_HUB_FILTERS, writeHubFilters } from "../../lib/hub.js";
 import { MODEL_USES } from "../../lib/domain.js";
 import { useModels } from "../../state/queries.js";
 import { Button, EmptyState, Field, QueryState, SearchInput, Section, Select, Switch } from "../../ui/index.js";
@@ -71,6 +72,17 @@ function Filters({ filters, onChange, families, hidden }) {
   );
 }
 
+// El catálogo es una selección: lo que no esté aquí se busca en todo Hugging Face.
+function HubLink({ query, ...rest }) {
+  const { t } = useI18n();
+  const text = query.trim();
+  return (
+    <Button {...rest} to={`/models/hub?${writeHubFilters({ ...DEFAULT_HUB_FILTERS, query: text })}`}>
+      {text ? t("hub.searchFor", { query: text }) : t("hub.searchAll")}
+    </Button>
+  );
+}
+
 function NothingFound({ filters, hidden, onChange }) {
   const { t } = useI18n();
   const showable = hidden > 0 && !filters.all;
@@ -81,6 +93,7 @@ function NothingFound({ filters, hidden, onChange }) {
       action={
         <>
           {showable && <Button onClick={() => onChange({ all: true })}>{t("models.list.showHidden", { n: hidden })}</Button>}
+          <HubLink query={filters.query} variant="primary" />
           <Button onClick={() => onChange({ query: "", use: "", family: "" })}>{t("models.list.clear")}</Button>
         </>
       }
@@ -157,7 +170,11 @@ export default function ExplorePage() {
                 <ModelList rows={image} label={t("models.list.image")} />
               </Section>
             )}
-            {!text.length && !image.length && <NothingFound filters={filters} hidden={hidden} onChange={onChange} />}
+            {!text.length && !image.length ? (
+              <NothingFound filters={filters} hidden={hidden} onChange={onChange} />
+            ) : (
+              <HubLink query={filters.query} className="self-start" />
+            )}
           </>
         )}
       </QueryState>

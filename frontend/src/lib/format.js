@@ -14,6 +14,10 @@ export function formatNumber(value, lang = "es", decimals = 0) {
   }).format(value);
 }
 
+// 1.234.567 → «1,2 M»: para cifras de las que solo importa el orden.
+export const formatCompact = (value, lang = "es") =>
+  new Intl.NumberFormat(lang, { notation: "compact", maximumFractionDigits: 1 }).format(value ?? 0);
+
 export const formatGb = (value, lang) =>
   isNumber(value) ? `${formatNumber(value, lang, value < 10 ? 1 : 0)} GB` : NO_DATA;
 

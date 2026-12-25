@@ -10,10 +10,9 @@ from pydantic import BaseModel
 from core import binary_manager, compat as _compat, docker_mgr, ollama_manager, perplexity as ppl
 from core.hardware import detect_hardware
 from core.model_manager import (
-    gguf_installed,
-    hf_file_exists,
     hf_repo_exists,
     ollama_model_exists,
+    quant_published,
 )
 from core.models_catalog import Model, get_model, load_models, recent_since
 from core.optimizer import (
@@ -105,9 +104,10 @@ async def optimize(req: OptimizeRequest) -> OptimizeResponse:
         registry.get_engine(req.engine)
     except KeyError as e:
         raise HTTPException(404, f"Unknown engine: {req.engine}") from e
-    cfg = get_optimal_config(req.engine, req.model_id)
+    floor = QUALITY_FLOOR.get(req.engine) if req.quality_floor else None
+    cfg = get_optimal_config(req.engine, req.model_id, quant_floor=floor)
     model = get_model(req.model_id)
-    snap = _compat.HardwareSnapshot.from_hardware(detect_hardware())
+    snap = _compat.HardwareSnapshot.from_hardware(detect_hardware(), req.engine)
     techniques = benefits_summary(cfg, model, snap) if model else []
     return OptimizeResponse(config=cfg, techniques=techniques)
 
@@ -250,10 +250,12 @@ async def quants_for_model(
         raise HTTPException(404, f"Unknown engine: {engine}") from e
 
     quants = ENGINE_QUANTS.get(engine, [])
+    if engine == "llamacpp" and model.hf_gguf and model.hf_gguf.files:
+        quants = list(model.hf_gguf.files)
     if eng.meta.type == "api":
         return [QuantOption(quant="none", status="api", size_gb=0.0)]
 
-    snap = _compat.HardwareSnapshot.from_hardware(detect_hardware())
+    snap = _compat.HardwareSnapshot.from_hardware(detect_hardware(), engine)
 
     # 1ª pasada: compatibilidad de hardware (VRAM / RAM)
     rows: list[QuantOption] = []
@@ -283,11 +285,7 @@ async def quants_for_model(
         async def _check_gguf(row: QuantOption) -> QuantOption:
             if row.status in ("disk", "fail", "api"):
                 return row
-            if gguf_installed(model, row.quant):
-                return row  # ya en caché local → existe
-            filename = model.hf_gguf.file_template.format(quant=row.quant)
-            exists = await hf_file_exists(model.hf_gguf.repo, filename)
-            if not exists:
+            if not await quant_published(model, row.quant):
                 return QuantOption(quant=row.quant, status="nofile", size_gb=row.size_gb)
             return row
 
@@ -346,11 +344,7 @@ async def model_engines(
         elif eng_id == "llamacpp":
             model_source = "gguf"
             if model.hf_gguf and cfg.quant:
-                if gguf_installed(model, cfg.quant):
-                    model_available = True
-                else:
-                    filename = model.hf_gguf.file_template.format(quant=cfg.quant)
-                    model_available = await hf_file_exists(model.hf_gguf.repo, filename)
+                model_available = await quant_published(model, cfg.quant)
             else:
                 model_available = bool(model.hf_gguf)  # sin hf_gguf → no auto-descargable
         elif eng_id == "ollama":

@@ -5,10 +5,13 @@ import { useI18n } from "../i18n/index.jsx";
 import { isImageModel, isUsableStatus, modelAvailableOn, verdictRank } from "../lib/domain.js";
 import { formatGb, formatParams } from "../lib/format.js";
 import { localKind } from "../lib/modelGuide.js";
+import { isHubId, repoInQuery } from "../lib/hub.js";
 import { useCatalog } from "../state/catalog.js";
+import { openHubModel, useHubSearch } from "../state/hub.js";
 import { useLocalModels, useRecommendations } from "../state/queries.js";
-import { Button, Dialog, EmptyState, Loading, Meta, QueryState, SearchInput, Segmented } from "../ui/index.js";
+import { Button, Dialog, EmptyState, ErrorState, Loading, Meta, QueryState, SearchInput, Segmented } from "../ui/index.js";
 import { ModelUses, QuantName, Verdict } from "./domain.jsx";
+import { HubResults, useHubMeta } from "./HubResults.jsx";
 
 const matches = (query, ...fields) => {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -173,16 +176,81 @@ function LocalList({ query, onPick }) {
   );
 }
 
+// Todo Hugging Face. Al elegir uno se leen sus datos, y desde ahí es como los del catálogo.
+function HubList({ query, onPick }) {
+  const { t } = useI18n();
+  const search = useHubSearch({ query });
+  const meta = useHubMeta();
+  const [opening, setOpening] = useState(null);
+  const [error, setError] = useState(null);
+  const pasted = repoInQuery(query);
+  const open = async (repo, id) => {
+    setError(null);
+    setOpening(repo);
+    try {
+      // Los que ya están en el catálogo se abren sin leer nada.
+      onPick({ model: id && !isHubId(id) ? id : (await openHubModel(repo)).id });
+    } catch (e) {
+      setError(e);
+    } finally {
+      setOpening(null);
+    }
+  };
+  if (opening) return <Loading className="px-6" label={t("hub.opening", { name: opening })} />;
+  return (
+    <>
+      <p className="px-6 pt-4 text-sm text-muted">{t("hub.privacy")}</p>
+      {error && (
+        <div className="px-6 pt-4">
+          <ErrorState error={error} title={t("hub.openError")} />
+        </div>
+      )}
+      {pasted && (
+        <div className="px-6 pt-4">
+          <Button variant="primary" onClick={() => open(pasted)}>
+            {pasted}
+          </Button>
+        </div>
+      )}
+      <div className="flex flex-col gap-4 pb-6">
+        <HubResults query={search} className="mx-6">
+          {(rows) => (
+            <Group title={t("hub.results")}>
+              {rows.map((row) => (
+                <Row
+                  key={row.repo}
+                  title={row.name}
+                  meta={meta(row)}
+                  aside={row.status && <Verdict status={row.status} />}
+                  onClick={() => open(row.repo, row.id)}
+                />
+              ))}
+            </Group>
+          )}
+        </HubResults>
+      </div>
+    </>
+  );
+}
+
 /*
   onPick recibe { model: id del catálogo } o { local: fichero de /api/models/local }.
   allowLocal: ofrece también los ficheros del equipo (solo tiene sentido con llama.cpp, y no
-  en Usar: el servidor solo carga modelos del catálogo).
+  en Usar: el servidor solo carga modelos con ficha).
+  allowHub: ofrece también todo Hugging Face (solo publica para llama.cpp).
   kind: "text" | "image" | "all".
 */
-export function ModelPicker({ open, onOpenChange, onPick, engine = "llamacpp", kind = "text", allowLocal = false }) {
+export function ModelPicker({ open, onOpenChange, onPick, engine = "llamacpp", kind = "text", allowLocal = false, allowHub = false }) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
-  const [source, setSource] = useState("catalog");
+  const [picked, setPicked] = useState("catalog");
+  const sources = [
+    { value: "catalog", label: t("picker.catalog") },
+    allowHub && { value: "hub", label: t("hub.tab") },
+    allowLocal && { value: "local", label: t("picker.local") },
+  ].filter(Boolean);
+  // Al cambiar de motor puede desaparecer la que estaba elegida.
+  const source = sources.some((s) => s.value === picked) ? picked : "catalog";
   const pick = (choice) => {
     onPick(choice);
     onOpenChange(false);
@@ -207,25 +275,20 @@ export function ModelPicker({ open, onOpenChange, onPick, engine = "llamacpp", k
           label={t("picker.search")}
           placeholder={t("picker.placeholder")}
         />
-        {allowLocal && (
+        {sources.length > 1 && (
           <Segmented
             label={t("picker.source")}
             value={source}
-            onChange={setSource}
-            options={[
-              { value: "catalog", label: t("picker.catalog") },
-              { value: "local", label: t("picker.local") },
-            ]}
+            onChange={setPicked}
+            options={sources}
           />
         )}
       </div>
       {/* Alto fijo: el diálogo no salta al filtrar. */}
       <div className="h-[55vh] overflow-y-auto">
-        {allowLocal && source === "local" ? (
-          <LocalList query={query} onPick={pick} />
-        ) : (
-          <CatalogList engine={engine} kind={kind} query={query} onPick={pick} />
-        )}
+        {source === "local" && <LocalList query={query} onPick={pick} />}
+        {source === "hub" && <HubList query={query} onPick={pick} />}
+        {source === "catalog" && <CatalogList engine={engine} kind={kind} query={query} onPick={pick} />}
       </div>
     </Dialog>
   );

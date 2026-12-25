@@ -9,6 +9,7 @@ import * as picker from "./strings/picker.js";
 import * as shell from "./strings/shell.js";
 import * as home from "./strings/home.js";
 import * as models from "./strings/models.js";
+import * as hub from "./strings/hub.js";
 import * as measure from "./strings/measure.js";
 import * as compression from "./strings/compression.js";
 import * as results from "./strings/results.js";
@@ -27,6 +28,7 @@ const NAMESPACES = {
   shell,
   home,
   models,
+  hub,
   measure,
   compression,
   results,

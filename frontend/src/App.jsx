@@ -14,6 +14,7 @@ import { Button, ConfirmProvider, Page, ToastProvider, TooltipProvider } from ".
 
 const HomePage = lazy(() => import("./pages/home/HomePage.jsx"));
 const ExplorePage = lazy(() => import("./pages/models/ExplorePage.jsx"));
+const HubPage = lazy(() => import("./pages/models/HubPage.jsx"));
 const LocalPage = lazy(() => import("./pages/models/LocalPage.jsx"));
 const StrongestPage = lazy(() => import("./pages/models/StrongestPage.jsx"));
 const ModelPage = lazy(() => import("./pages/models/ModelPage.jsx"));
@@ -51,6 +52,7 @@ function AppRoutes() {
       <Route element={<Shell />}>
         <Route index element={<HomePage />} />
         <Route path="models" element={<ExplorePage />} />
+        <Route path="models/hub" element={<HubPage />} />
         <Route path="models/local" element={<LocalPage />} />
         <Route path="models/strongest" element={<StrongestPage />} />
         <Route path="models/m/:id" element={<ModelPage />} />

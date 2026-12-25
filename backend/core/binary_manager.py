@@ -97,7 +97,8 @@ def _extract_archive(_stop: threading.Event, archive: Path, dest: Path) -> None:
             _safe_extract_tar(tf, dest)
 
 
-# Builds alternativas de llama.cpp que nunca queremos (y paquetes sin el servidor).
+# Builds alternativas de llama.cpp que no queremos (y paquetes sin el servidor), salvo que
+# se pidan: ver `_match_asset`.
 EXCLUDE_TERMS_NEED = [
     "vulkan",
     "hip",
@@ -123,25 +124,43 @@ LLAMACPP_REPO = "ggml-org/llama.cpp"
 ProgressCb = Callable[[dict], Awaitable[None]] | None
 
 
+def _accelerator() -> str:
+    try:
+        from .hardware import llamacpp_accelerator
+
+        return llamacpp_accelerator()
+    except Exception as e:
+        logger.debug(f"detect_hardware() falló, asumiendo sin gráfica: {e}")
+        return "cpu"
+
+
 def _llamacpp_variant_terms() -> list[str]:
     """Términos requeridos en el nombre del asset para esta máquina."""
     sysname = platform.system()
     machine = platform.machine().lower()
+    arch = "arm64" if "arm" in machine or machine == "aarch64" else "x64"
 
     if sysname == "Windows":
-        try:
-            from .hardware import detect_hardware
-
-            has_nvidia = any(g.vendor == "nvidia" for g in detect_hardware().gpus)
-        except Exception as e:
-            logger.debug(f"detect_hardware() falló, asumiendo sin NVIDIA: {e}")
-            has_nvidia = False
-        return ["win", "cuda" if has_nvidia else "cpu", "x64"]
+        return ["win", _accelerator(), arch]
     if sysname == "Darwin":
-        return ["macos", "arm64" if "arm" in machine or machine == "aarch64" else "x64"]
+        return ["macos", arch]
     if sysname == "Linux":
-        return ["ubuntu", "arm64" if "arm" in machine or machine == "aarch64" else "x64"]
+        acelerador = _accelerator()  # la de CPU no lo dice en su nombre
+        return ["ubuntu", *([acelerador] if acelerador != "cpu" else []), arch]
     raise RuntimeError(f"Unsupported operating system: {sysname}")
+
+
+def _llamacpp_term_options() -> list[list[str]]:
+    """Las variantes que valen aquí, de mejor a peor, por si una release no trae la primera."""
+    terms = _llamacpp_variant_terms()
+    pedido = next((t for t in terms if t in ("cuda", "vulkan")), None)
+    if pedido is None:
+        return [terms]
+    en_cpu = [t for t in terms if t != pedido]
+    if terms[0] == "win":
+        en_cpu.insert(1, "cpu")
+    vulkan = [[terms[0], "vulkan", terms[-1]]] if pedido == "cuda" else []
+    return [terms, *vulkan, en_cpu]
 
 
 def _exe_name() -> str:
@@ -164,6 +183,73 @@ def llamacpp_installed() -> bool:
 def llamacpp_fully_installed() -> bool:
     """True si la instalación está completa (binario y, en CUDA, sus DLLs)."""
     return _install_complete(_llamacpp_dir(), _exe_name(), _llamacpp_variant_terms())
+
+
+def _archs_blob() -> bytes:
+    """El código de las bibliotecas de llama.cpp instaladas, donde van los nombres de las
+    arquitecturas que saben cargar."""
+    carpeta = _llamacpp_dir()
+    rutas = {
+        p.resolve()
+        for patron in ("llama.dll", "libllama.so*", "libllama*.dylib", _exe_name())
+        for p in carpeta.glob(patron)
+        if p.is_file()
+    }
+    clave = tuple(sorted((str(p), p.stat().st_mtime_ns) for p in rutas))
+    if _ARCHS.get("clave") != clave:
+        _ARCHS.update(clave=clave, blob=b"".join(p.read_bytes() for p in sorted(rutas)))
+    return _ARCHS["blob"]
+
+
+_ARCHS: dict[str, Any] = {}
+
+
+def llamacpp_knows(arch: str) -> bool | None:
+    """¿Sabe el llama.cpp instalado cargar esa arquitectura? None si no se puede saber.
+
+    Se busca su nombre en el binario: no hay orden que las liste, y preguntar cargando el modelo
+    obligaría a descargarlo antes. Ante la duda dice que sí, y el error lo dará el motor.
+    """
+    if not llamacpp_installed():
+        return None
+    try:
+        blob = _archs_blob()
+    except OSError as e:
+        logger.warning(f"No se pudo leer la biblioteca de llama.cpp: {e}")
+        return None
+    if b"llama\0" not in blob:
+        return None
+    return arch.encode("utf-8", "replace") + b"\0" in blob
+
+
+def check_arch(arch: str | None, name: str) -> None:
+    """Con el motor ya listo: error claro si aun así no puede con el modelo."""
+    if arch and llamacpp_knows(arch) is False:
+        raise RuntimeError(
+            f"The installed llama.cpp (b{llamacpp_build()}) does not support «{arch}» models, "
+            f"so it can't load {name}."
+        )
+
+
+_latest: dict[str, tuple[float, int | None]] = {}
+
+
+async def latest_llamacpp_build() -> int | None:
+    """Build más nueva publicada para este equipo, o None si no se puede saber. Dura una hora."""
+    hecho = _latest.get("build")
+    if hecho and time.monotonic() - hecho[0] < 3600:
+        return hecho[1]
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(15.0), follow_redirects=True) as client:
+            tag, _, _ = await _find_release(
+                client, LLAMACPP_REPO, _llamacpp_term_options(), EXCLUDE_TERMS_NEED
+            )
+    except (httpx.HTTPError, RuntimeError, ValueError) as e:
+        logger.warning(f"No se pudo mirar la última versión de llama.cpp: {e}")
+        return None
+    m = re.fullmatch(r"b(\d+)", tag)
+    _latest["build"] = (time.monotonic(), int(m[1]) if m else None)
+    return _latest["build"][1]
 
 
 _BUILDS: dict[tuple[str, int], int | None] = {}  # (exe, mtime) → build que dice --version
@@ -199,8 +285,13 @@ def llamacpp_build() -> int | None:
 
 
 def llamacpp_own_cuda() -> bool:
-    """¿La compiló el usuario con CUDA donde solo sabemos bajar la de CPU (Linux)? No se cambia."""
-    return not _wants_cuda(_llamacpp_variant_terms()) and any(_llamacpp_dir().glob("*ggml-cuda*"))
+    """¿La compiló el usuario con CUDA (en Linux es habitual)? No se cambia."""
+    carpeta = _llamacpp_dir()
+    return (
+        platform.system() != "Windows"
+        and _read_marker(carpeta) is None
+        and any(carpeta.glob("*ggml-cuda*"))
+    )
 
 
 def llamacpp_ready(min_build: int | None = None) -> bool:
@@ -235,13 +326,20 @@ def _wants_cuda(terms: list[str]) -> bool:
     return any("cuda" in t for t in terms)
 
 
-def _has_cudart_dlls(directory: Path) -> bool:
-    """¿Están las TRES DLL del runtime CUDA? Si falta una, ggml-cuda.dll no carga y el motor
-    cae a CPU sin avisar."""
-    return all(
-        any(directory.glob(pattern))
-        for pattern in ("cudart64_*.dll", "cublas64_*.dll", "cublasLt64_*.dll")
-    )
+def _wants_gpu(terms: list[str]) -> str | None:
+    """Qué acelerador piden esos términos: «cuda», «vulkan» o ninguno."""
+    return "cuda" if _wants_cuda(terms) else "vulkan" if "vulkan" in terms else None
+
+
+_CUDART_LIBS = (
+    ("cudart64_*.dll", "cublas64_*.dll", "cublasLt64_*.dll"),
+    ("libcudart.so*", "libcublas.so*", "libcublasLt.so*"),
+)
+
+
+def _has_cudart_libs(directory: Path) -> bool:
+    """¿Están las TRES bibliotecas del runtime CUDA? Si falta una, el motor cae a CPU sin avisar."""
+    return any(all(any(directory.glob(p)) for p in juego) for juego in _CUDART_LIBS)
 
 
 def _read_marker(directory: Path) -> dict | None:
@@ -259,10 +357,21 @@ def _install_complete(directory: Path, exe_name: str, terms: list[str]) -> bool:
         return False
     marker = _read_marker(directory)
     if marker is None:
-        # Instalación anterior al marcador: vale si tiene todo, para no volver a bajarla.
-        return not _wants_cuda(terms) or _has_cudart_dlls(directory)
-    if _wants_cuda(terms) and not marker.get("wanted_cuda"):
-        return False  # se instaló sin GPU NVIDIA y ahora la hay
+        # Instalación anterior al marcador, o del usuario: vale si tiene todo, para no volver
+        # a bajarla. Fuera de Windows, la nuestra de entonces era solo de CPU.
+        quiere = _wants_gpu(terms)
+        if quiere is None or (quiere == "cuda" and _has_cudart_libs(directory)):
+            return True
+        if quiere == "cuda" and "win" in terms:
+            return False
+        solo_cpu = any(directory.glob("*ggml-cpu*")) and not any(
+            any(directory.glob(f"*ggml-{b}*")) for b in ("cuda", "vulkan", "hip", "sycl", "opencl")
+        )
+        return not solo_cpu
+    # `wanted_cuda` es de cuando solo se sabía acelerar con NVIDIA.
+    pedido = marker.get("wanted_gpu", "cuda" if marker.get("wanted_cuda") else None)
+    if (quiere := _wants_gpu(terms)) and quiere != pedido:
+        return False  # se instaló sin esa gráfica y ahora la hay
     return all((directory / name).is_file() for name in marker.get("required", []))
 
 
@@ -277,7 +386,9 @@ def _match_asset(assets: list[dict], terms: list[str], excludes: list[str]) -> d
 
     Si hay varias versiones de CUDA, la más baja: funciona con más versiones del driver.
     """
-    banned = [*excludes, "cudart"] + ([] if _wants_cuda(terms) else ["cuda"])
+    banned = [ex for ex in (*excludes, "cudart") if ex not in terms]
+    if not _wants_cuda(terms):
+        banned.append("cuda")
     found = []
     for a in assets:
         n = a["name"].lower()
@@ -293,13 +404,16 @@ def _match_asset(assets: list[dict], terms: list[str], excludes: list[str]) -> d
 
 
 def _match_cudart_asset(assets: list[dict], main_name: str) -> dict | None:
-    """Asset cudart de la misma versión de CUDA que el binario principal, o None."""
-    version = _cuda_version(main_name)
+    """Asset cudart del mismo sistema y versión de CUDA que el binario principal, o None."""
+    principal = main_name.lower()
+    version = _cuda_version(principal)
+    sistema = "ubuntu" if "ubuntu" in principal else "win"
+    arch = "arm64" if "arm64" in principal else "x64"
     for a in assets:
         n = a["name"].lower()
-        if a.get("state", "uploaded") != "uploaded" or not n.endswith(".zip"):
+        if a.get("state", "uploaded") != "uploaded" or not n.endswith(_ARCHIVE_SUFFIXES):
             continue
-        if all(t in n for t in ("cudart", "win", "x64")) and _cuda_version(n) == version:
+        if all(t in n for t in ("cudart", sistema, arch)) and _cuda_version(n) == version:
             return a
     return None
 
@@ -492,10 +606,11 @@ def _finish_staging(
 
     required = [exe.name]
     if cudart_root is not None:
-        for dll in list(cudart_root.rglob("*.dll")):
-            os.replace(dll, root / dll.name)
-            required.append(dll.name)
-        if not _has_cudart_dlls(root):
+        libs = [p for patron in ("*.dll", "*.so", "*.so.*") for p in cudart_root.rglob(patron)]
+        for lib in libs:
+            os.replace(lib, root / lib.name)
+            required.append(lib.name)
+        if not _has_cudart_libs(root):
             raise RuntimeError(f"The CUDA runtime package is incomplete: {sorted(required[1:])}")
     marker = {**info, "required": required}
     (root / _MARKER_NAME).write_text(json.dumps(marker, indent=2), "utf-8")
@@ -597,7 +712,7 @@ async def _install_engine(
                         await _download_archive(
                             client, cudart, staging, cudart_root, progress, f"{label_prefix}cudart"
                         )
-                info = {"release": tag, "asset": main["name"], "wanted_cuda": _wants_cuda(wanted)}
+                info = {"release": tag, "asset": main["name"], "wanted_gpu": _wants_gpu(wanted)}
                 await run_in_thread(_finish_staging, root, cudart_root, exe_names, info)
                 if before_swap:
                     await before_swap()
@@ -623,18 +738,16 @@ async def install_llamacpp(
     menos comparables. Windows no deja sustituir un ejecutable en marcha: páralo en
     `before_swap`, que corre con todo ya descargado. Si la descarga falla, sigue en pie.
 
-    Para builds CUDA, descarga ADEMÁS el zip cudart con las DLLs del runtime CUDA.
-    Sin esas DLLs, ggml-cuda.dll falla al cargar y el motor cae a CPU silenciosamente.
+    Para builds CUDA, descarga ADEMÁS el paquete cudart con las bibliotecas de CUDA. Sin
+    ellas, ggml-cuda falla al cargar y el motor cae a CPU silenciosamente.
     """
-    terms = _llamacpp_variant_terms()
-    options = [terms] + ([["win", "cpu", "x64"]] if _wants_cuda(terms) else [])
     return await _install_engine(
         name="llama.cpp",
         repo=LLAMACPP_REPO,
         target=_llamacpp_dir(),
         # Algunas releases antiguas lo nombran "server".
         exe_names=[_exe_name(), "server.exe" if os.name == "nt" else "server"],
-        term_options=options,
+        term_options=_llamacpp_term_options(),
         excludes=EXCLUDE_TERMS_NEED,
         label_prefix="",
         progress=progress,
@@ -642,6 +755,38 @@ async def install_llamacpp(
         ready=lambda: llamacpp_ready(min_build),
         before_swap=before_swap,
     )
+
+
+_DEVICE = re.compile(r"^\s+\w+: .+ \((\d+) MiB, (\d+) MiB free\)\s*$", re.MULTILINE)
+
+
+def llamacpp_devices() -> list[tuple[float, float]] | None:
+    """(total, libre) en GB de cada gráfica que ve el llama.cpp instalado. None si no lo dice.
+
+    Es la única medida de la VRAM libre sin NVIDIA. Lanza un proceso: no llamar en el bucle.
+    """
+    from .native_runtime import engine_env
+
+    exe = llamacpp_binary_path()
+    if not exe.exists():
+        return None
+    try:
+        r = subprocess.run(
+            [str(exe), "--list-devices"],
+            capture_output=True,
+            timeout=30,
+            cwd=str(exe.parent),
+            env=engine_env(exe),
+            stdin=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        logger.warning(f"llama.cpp no pudo listar las gráficas: {e}")
+        return None
+    salida = (r.stdout + r.stderr).decode("utf-8", "replace")
+    if r.returncode != 0 or "available devices" not in salida.lower():
+        return None
+    return [(int(t) / 1024, int(libre) / 1024) for t, libre in _DEVICE.findall(salida)]
 
 
 def llamacpp_status() -> dict:
@@ -696,27 +841,20 @@ def stablediffusion_fully_installed() -> bool:
 def _stablediffusion_variant_terms() -> list[str]:
     """Términos requeridos en el nombre del asset de sd.cpp para esta máquina.
 
-    Windows + NVIDIA → build CUDA12. Windows sin NVIDIA → build CPU. Linux/macOS quedan a
-    la build estándar de su plataforma.
+    En Linux no publican versión CUDA: con NVIDIA también va la de Vulkan.
     """
     sysname = platform.system()
     machine = platform.machine().lower()
+    arm = "arm" in machine or machine == "aarch64"
 
     if sysname == "Windows":
-        try:
-            from .hardware import detect_hardware
-
-            has_nvidia = any(g.vendor == "nvidia" for g in detect_hardware().gpus)
-        except Exception as e:
-            logger.debug(f"detect_hardware() falló, asumiendo sin NVIDIA: {e}")
-            has_nvidia = False
-        if has_nvidia:
-            return ["win", "cuda12", "x64"]
-        return ["win", "cpu", "x64"]
+        acelerador = _accelerator()
+        return ["win", "cuda12" if acelerador == "cuda" else acelerador, "x64"]
     if sysname == "Darwin":
-        return ["darwin", "arm64" if ("arm" in machine or machine == "aarch64") else "x64"]
+        return ["darwin", "arm64" if arm else "x64"]
     if sysname == "Linux":
-        return ["linux", "arm64" if ("arm" in machine or machine == "aarch64") else "x86_64"]
+        arch = "arm64" if arm else "x86_64"
+        return ["linux", arch, *(["vulkan"] if _accelerator() != "cpu" else [])]
     raise RuntimeError(f"Unsupported operating system for stable-diffusion.cpp: {sysname}")
 
 
@@ -736,6 +874,8 @@ async def install_stablediffusion(
     options = [terms]
     if "win" in terms:
         options += [t for t in (["win", "cpu", "x64"], ["win", "avx2", "x64"]) if t != terms]
+    elif "vulkan" in terms:
+        options.append(terms[:-1])
     return await _install_engine(
         name="stable-diffusion.cpp",
         repo=SD_REPO,

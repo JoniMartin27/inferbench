@@ -9,6 +9,8 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+HF_PREFIX = "hf:"  # ids de los modelos que no son del catálogo (core/hf_store.py)
+
 DATA_FILE = Path(__file__).resolve().parent.parent / "data" / "models.json"
 
 Modality = Literal["text", "image", "video"]
@@ -19,6 +21,10 @@ class HfGguf(BaseModel):
     file_template: str  # debe contener {quant}, ej. "Llama-3.2-3B-Instruct-{quant}.gguf"
     mmproj: str | None = None  # filename del projector multimodal en el mismo repo (visión)
     multipart: bool = False  # GGUF partido en shards (-00001-of-000NN.gguf) para modelos enormes
+    # Ficheros y GB reales de cada versión, de más a menos grande. Solo los modelos leídos de
+    # Hugging Face (core/hf_hub.py): si están, mandan sobre `file_template` y las fórmulas.
+    files: dict[str, list[str]] = {}
+    sizes: dict[str, float] = {}
     # --- Archivos de modelo single-file (no {quant}) ---
     # Modelos de imagen SD1.x/SDXL/SD-Turbo son un checkpoint único safetensors. Cuando
     # `file` está presente, model_manager lo usa tal cual (ignora file_template/{quant}).
@@ -98,6 +104,8 @@ class Model(BaseModel):
     # arquitectura: antes de arrancar se actualiza (binary_manager.install_llamacpp).
     min_llamacpp: int | None = None
     image: ImageSpec | None = None  # defaults de generación (solo modality="image")
+    source: Literal["catalog", "hf"] = "catalog"  # hf: abierto desde la búsqueda
+    arch: str | None = None  # arquitectura GGUF (solo source="hf")
 
     @property
     def is_vision(self) -> bool:
@@ -126,4 +134,15 @@ def get_model(model_id: str) -> Model | None:
     for m in load_models():
         if m.id == model_id:
             return m
+    if model_id.startswith(HF_PREFIX):
+        from . import hf_store
+
+        return hf_store.get(model_id)
     return None
+
+
+def all_models() -> list[Model]:
+    """El catálogo y los de Hugging Face que el usuario ha abierto. Recomendar, solo del catálogo."""
+    from . import hf_store
+
+    return [*load_models(), *hf_store.all_models()]

@@ -114,6 +114,15 @@ class ModuleState(SQLModel, table=True):
     enabled: bool = True
 
 
+class HfModel(SQLModel, table=True):
+    """Modelos de Hugging Face que el usuario ha abierto (`core/hf_store.py`)."""
+
+    __tablename__ = "hf_models"
+    id: str = Field(primary_key=True)
+    ts: int  # cuándo se leyó
+    data: str  # `Model` en JSON
+
+
 # Columnas añadidas tras la v0 de la tabla. create_all no altera tablas existentes, así que
 # las añadimos a mano (idempotente). (columna, tipo SQL).
 _RESULT_MIGRATIONS = [

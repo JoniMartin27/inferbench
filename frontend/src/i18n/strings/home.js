@@ -5,6 +5,7 @@ export const es = {
   machine: {
     title: "Qué puede hacer tu equipo",
     gpu: "Tu equipo tiene una {gpu} con {vram} de memoria y {ram} de RAM.",
+    gpus: "Tu equipo tiene {count} tarjetas gráficas que suman {vram} de memoria, y {ram} de RAM.",
     unified: "Tu equipo usa un chip {gpu} con {ram} de memoria compartida.",
     noGpu: "Tu equipo tiene {ram} de RAM y no se ha detectado una tarjeta gráfica que se pueda usar.",
     fluid: "Van fluidos modelos de hasta unos {size}. Los más grandes pueden funcionar repartidos con la RAM, pero más despacio.",
@@ -60,6 +61,7 @@ export const en = {
   machine: {
     title: "What your computer can do",
     gpu: "Your computer has a {gpu} with {vram} of memory and {ram} of RAM.",
+    gpus: "Your computer has {count} graphics cards with {vram} of memory between them, and {ram} of RAM.",
     unified: "Your computer has a {gpu} chip with {ram} of shared memory.",
     noGpu: "Your computer has {ram} of RAM and no usable graphics card was detected.",
     fluid: "Models up to about {size} run smoothly. Bigger ones can work split with RAM, but slower.",

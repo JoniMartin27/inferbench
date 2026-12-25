@@ -13,6 +13,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Coroutine
+from urllib.parse import quote
 
 import httpx
 from loguru import logger
@@ -29,6 +30,7 @@ MODELS_ROOT = (
 # Valor: (existe: bool, expira: datetime). TTL de 20 minutos.
 _exists_cache: dict[tuple[str, str], tuple[bool, datetime]] = {}
 _EXISTS_CACHE_TTL = timedelta(minutes=20)
+_files_cache: dict[str, tuple[list[str], datetime]] = {}
 
 # Descargas resilientes: reintentos con backoff exponencial. Las descargas de
 # GGUF pueden ser de decenas de GB; un corte de red no debe tirar todo el trabajo.
@@ -142,6 +144,8 @@ def _repo_dir(model: Model) -> Path:
 def _model_file(model: Model, quant: str) -> Path:
     if not model.hf_gguf:
         raise RuntimeError(f"Model {model.id} has no HF GGUF source configured")
+    if rutas := model.hf_gguf.files.get(quant):
+        return _repo_dir(model) / rutas[0]  # llama.cpp encuentra los demás trozos
     return _repo_dir(model) / model.hf_gguf.file_template.format(quant=quant)
 
 
@@ -236,6 +240,8 @@ async def available_quants(model: Model) -> list[str]:
     """Cuantizaciones realmente publicadas en el repo HF del modelo, derivadas de los
     ficheros que casan su `file_template`. Devuelve [] si no hay repo o falla la red
     (best-effort: solo se usa para enriquecer mensajes de error, nunca en el happy path)."""
+    if model.hf_gguf and model.hf_gguf.files:
+        return list(model.hf_gguf.files)
     if not model.hf_gguf or "{quant}" not in model.hf_gguf.file_template:
         return []
     url = f"https://huggingface.co/api/models/{model.hf_gguf.repo}"
@@ -258,7 +264,42 @@ def gguf_path(model: Model, quant: str) -> Path:
     return _model_file(model, quant)
 
 
+async def _repo_files(repo: str) -> list[str]:
+    """Ficheros de un repo de Hugging Face. Se recuerdan 20 minutos."""
+    guardado = _files_cache.get(repo)
+    if guardado and datetime.now() < guardado[1]:
+        return guardado[0]
+    async with httpx.AsyncClient(timeout=httpx.Timeout(15.0), follow_redirects=True) as client:
+        resp = await client.get(
+            f"https://huggingface.co/api/models/{repo}", headers={"User-Agent": "inferbench"}
+        )
+        resp.raise_for_status()
+        nombres = [s.get("rfilename") or "" for s in resp.json().get("siblings", [])]
+    _files_cache[repo] = (nombres, datetime.now() + _EXISTS_CACHE_TTL)
+    return nombres
+
+
+async def quant_published(model: Model, quant: str) -> bool:
+    """¿Está publicada (o ya descargada) esta versión? Sin red se supone que sí."""
+    if not model.hf_gguf:
+        return False
+    if gguf_installed(model, quant):
+        return True
+    if model.hf_gguf.files:
+        return quant in model.hf_gguf.files
+    if model.hf_gguf.multipart:
+        try:
+            nombres = await _repo_files(model.hf_gguf.repo)
+        except (httpx.HTTPError, ValueError):
+            return True
+        return bool(_filter_shards(nombres, _shard_base(model, quant)))
+    return await hf_file_exists(model.hf_gguf.repo, model.hf_gguf.file_template.format(quant=quant))
+
+
 def gguf_installed(model: Model, quant: str) -> bool:
+    if model.hf_gguf and model.hf_gguf.files:
+        rutas = model.hf_gguf.files.get(quant)
+        return bool(rutas) and all((_repo_dir(model) / r).exists() for r in rutas)
     if model.hf_gguf and model.hf_gguf.multipart:
         return _multipart_installed(model, quant)
     return _model_file(model, quant).exists()
@@ -684,6 +725,35 @@ async def _ensure_gguf_multipart(
     return repo_dir / shards[0]
 
 
+async def _ensure_listed(
+    model: Model, quant: str, progress: ProgressCb, cancel_event: asyncio.Event | None
+) -> Path:
+    """Descarga una versión cuyos ficheros se conocen por su nombre (modelos de Hugging Face)."""
+    repo = model.hf_gguf.repo
+    rutas = model.hf_gguf.files.get(quant)
+    if not rutas:
+        raise RuntimeError(
+            f"Quantization {quant} is not available for {model.id} in {repo}. "
+            f"Quantizations available in the repo: {', '.join(model.hf_gguf.files)}."
+        )
+    if progress:
+        await progress({"phase": "model.lookup", "model": model.id, "quant": quant})
+    for i, ruta in enumerate(rutas, 1):
+        destino = _repo_dir(model) / ruta
+        if destino.exists():
+            continue
+        partes = {"shard": i, "shards": len(rutas)} if len(rutas) > 1 else {}
+        await _download_resilient(
+            f"https://huggingface.co/{repo}/resolve/main/{quote(ruta)}",
+            destino,
+            progress,
+            cancel_event,
+            label=f"GGUF {quant} of {model.id}" + (f" ({i}/{len(rutas)})" if partes else ""),
+            progress_meta={"model": model.id, **partes},
+        )
+    return _model_file(model, quant)
+
+
 async def ensure_gguf(
     model: Model,
     quant: str,
@@ -697,6 +767,8 @@ async def ensure_gguf(
     """
     if not model.hf_gguf:
         raise RuntimeError(f"Model {model.id} has no HF GGUF source configured in the catalog")
+    if model.hf_gguf.files:
+        return await _ensure_listed(model, quant, progress, cancel_event)
     if model.hf_gguf.multipart:
         return await _ensure_gguf_multipart(model, quant, progress, cancel_event)
     target = _model_file(model, quant)
@@ -882,7 +954,7 @@ async def ensure_mmproj(
         return target
     repo = model.hf_gguf.repo
     fn = model.hf_gguf.mmproj
-    url = f"https://huggingface.co/{repo}/resolve/main/{fn}"
+    url = f"https://huggingface.co/{repo}/resolve/main/{quote(fn)}"
     logger.info(f"Descargando mmproj: {url}")
     if progress:
         await progress({"phase": "model.lookup", "model": model.id, "mmproj": fn, "url": url})

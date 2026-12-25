@@ -15,7 +15,7 @@ const features = [
     icon: "chip",
     color: "emerald",
     title: "Detección de hardware",
-    desc: "CPU, RAM y GPU (NVIDIA vía NVML, AMD vía rocm-smi, Apple Silicon). Cacheada: el listado de compatibilidad del catálogo entero sale en ~4 ms.",
+    desc: "CPU, RAM y GPU (NVIDIA, AMD, Intel Arc y Apple Silicon), también varias a la vez. Cacheada: el listado de compatibilidad del catálogo entero sale en ~4 ms.",
   },
   {
     icon: "cube",
@@ -26,8 +26,8 @@ const features = [
   {
     icon: "stack",
     color: "indigo",
-    title: "Catálogo de 214 modelos",
-    desc: "Qwen 4, Gemma 4, gpt-oss, Llama, Mistral, DeepSeek… todos verificados contra Hugging Face antes de entrar. Sin datos inventados.",
+    title: "256 modelos y todo Hugging Face",
+    desc: "Qwen 4, Gemma 4, gpt-oss, Llama, Mistral, DeepSeek… verificados uno a uno. ¿Buscas otro? Encuentra y prueba cualquier GGUF de Hugging Face desde la app.",
   },
   {
     icon: "wand",
@@ -62,7 +62,7 @@ const features = [
 ];
 
 const steps = [
-  { n: "01", t: "Eliges modelo", d: "Del catálogo o tus GGUF locales (LM Studio, Ollama, caché HF)." },
+  { n: "01", t: "Eliges modelo", d: "Del catálogo, de Hugging Face o tus GGUF locales (LM Studio, Ollama, caché HF)." },
   { n: "02", t: "Descarga el motor", d: "Binario oficial de GitHub + GGUF que falten de Hugging Face." },
   { n: "03", t: "Arranca optimizado", d: "Config óptima auto-calculada para tu GPU: quant, KV-cache, contexto, flags." },
   { n: "04", t: "Benchmark en vivo", d: "Suite de prompts midiendo TTFT, tok/s, VRAM y calidad en tiempo real." },
@@ -70,7 +70,7 @@ const steps = [
 ];
 
 const stats = [
-  { v: "214", l: "modelos verificados" },
+  { v: "256", l: "modelos verificados" },
   { v: "3", l: "sistemas: Win · macOS · Linux" },
   { v: "~4 ms", l: "listado de compatibilidad" },
   { v: "0", l: "datos enviados a la nube" },
@@ -78,7 +78,7 @@ const stats = [
 
 const downloads = [
   { os: "Windows", file: "InferBench Setup .exe", note: "Instalador NSIS", icon: "windows" },
-  { os: "macOS", file: "InferBench .dmg", note: "Apple Silicon · Intel", icon: "apple" },
+  { os: "macOS", file: "InferBench .dmg", note: "Apple Silicon", icon: "apple" },
   { os: "Linux", file: "InferBench .AppImage", note: "Portable, sin instalar", icon: "linux" },
 ];
 
@@ -305,12 +305,12 @@ const icons = {
       <div class="grid items-center gap-12 lg:grid-cols-2">
         <div class="reveal">
           <p class="text-sm font-semibold uppercase tracking-widest text-indigo-bright">Catálogo</p>
-          <h2 class="mt-3 text-3xl font-bold tracking-tight sm:text-4xl">214 modelos verificados, cero inventados</h2>
+          <h2 class="mt-3 text-3xl font-bold tracking-tight sm:text-4xl">256 modelos verificados, cero inventados</h2>
           <p class="mt-4 text-slate-400">
-            Cada entrada se comprueba contra Hugging Face antes de añadirse: el repo GGUF existe, la plantilla de archivo se deriva de los archivos reales publicados y se valida que el <code class="rounded bg-slate-800 px-1 text-emerald">Q4_K_M</code> resuelve.
+            Cada entrada se comprueba contra Hugging Face antes de añadirse: el repo GGUF existe, los nombres de archivo salen de lo que hay publicado y el tamaño se lee de la cabecera del propio modelo. Van desde los que caben en un portátil hasta los que piden un servidor.
           </p>
           <div class="mt-6 flex flex-wrap gap-2">
-            {["Llama 3.x","Qwen 2.5 → 4","Gemma 2 → 4","gpt-oss","Mistral · Ministral","Phi 2-4","DeepSeek R1","Nemotron 3.5","LFM 3","GLM 4.7","Visión (VL)","Código","MoE","Granite 4.2"].map((m) => (
+            {["Llama 3.x","Qwen 2.5 → 4","Gemma 2 → 4","gpt-oss","Mistral · Ministral","Phi 2-4","DeepSeek V4.1 · R1","Nemotron 3.5","LFM 3","GLM 5.3","Kimi K3","Visión (VL)","Código","MoE","Granite 4.2"].map((m) => (
               <span class="rounded-full border border-slate-700 bg-slate-900/60 px-3 py-1 text-xs text-slate-300">{m}</span>
             ))}
           </div>

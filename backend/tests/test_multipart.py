@@ -1,5 +1,7 @@
 """Tests de la descarga de GGUF multi-parte (modelos enormes partidos en shards)."""
 
+import asyncio
+
 from core import model_manager
 from core.models_catalog import HfGguf, Model
 
@@ -69,6 +71,19 @@ def test_multipart_installed_and_path(tmp_path, monkeypatch):
     assert model_manager._multipart_installed(m, "Q4_K_M") is True
     assert model_manager.gguf_installed(m, "Q4_K_M") is True
     assert model_manager.gguf_path(m, "Q4_K_M") == s1
+
+
+def test_una_version_partida_cuenta_como_publicada(tmp_path, monkeypatch):
+    """Se buscaba «Big-Q8_0.gguf», que no existe porque está en trozos, y salía «no publicada»."""
+    monkeypatch.setattr(model_manager, "MODELS_ROOT", tmp_path)
+
+    async def ficheros(repo):
+        return [f"Big-Q8_0/Big-Q8_0-0000{i}-of-00002.gguf" for i in (1, 2)]
+
+    monkeypatch.setattr(model_manager, "_repo_files", ficheros)
+    m = _model()
+    assert asyncio.run(model_manager.quant_published(m, "Q8_0")) is True
+    assert asyncio.run(model_manager.quant_published(m, "Q2_K")) is False
 
 
 def test_single_file_model_unaffected(tmp_path, monkeypatch):

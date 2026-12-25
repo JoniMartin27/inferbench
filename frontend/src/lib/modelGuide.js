@@ -202,6 +202,10 @@ export function alternativesTo(model, rows, limit = 3) {
     .slice(0, limit);
 }
 
+// Memoria de las gráficas que trabajan juntas en un modelo, y cuántas son.
+export const gpuMemory = (hardware) => hardware.total_vram_gb ?? hardware.primary_vram_gb;
+export const gpuCount = ({ gpus = [] }) => gpus.filter((g) => g.vendor === gpus[0].vendor).length;
+
 export const totalMemory = (hardware) => (hardware ? (hardware.usable_vram_gb ?? hardware.primary_vram_gb) + hardware.ram_gb : null);
 
 // Licencias que el propio nombre dice que excluyen el uso comercial.
@@ -209,8 +213,13 @@ export const isNonCommercial = (license = "") => /(^|-)nc(-|$)|research/i.test(l
 
 // --- Pruebas de este modelo --------------------------------------------------------------------------
 
-const localName = (model, quant) =>
-  model.hf_gguf && quant ? basename(model.hf_gguf.file_template.replace("{quant}", quant)).toLowerCase() : null;
+// ¿Es ese fichero este modelo? De los de Hugging Face se sabe el nombre de cada uno.
+function isFileOf(model, quant, file) {
+  const source = model.hf_gguf;
+  const listed = Object.values(source?.files ?? {});
+  if (listed.length) return listed.some(([first]) => basename(first).toLowerCase() === file);
+  return !!source && !!quant && basename(source.file_template.replace("{quant}", quant)).toLowerCase() === file;
+}
 
 // Medido por su nombre del catálogo, por el que usa otro motor o desde un fichero del disco.
 export function runsOfModel(history, model) {
@@ -218,7 +227,7 @@ export function runsOfModel(history, model) {
   return (history ?? []).map(parseRun).filter((run) => {
     if (names.includes(run.model)) return true;
     const file = basename(run.opts.local_path).toLowerCase();
-    return !!file && file === localName(model, run.quant);
+    return !!file && isFileOf(model, run.quant, file);
   });
 }
 
@@ -239,7 +248,7 @@ export function localKind(file) {
 
 // Modelo del catálogo al que corresponde un fichero, para enlazar su ficha.
 export const catalogMatch = (file, models) =>
-  (models ?? []).find((m) => !isImageModel(m) && localName(m, file.quant) === file.filename.toLowerCase());
+  (models ?? []).find((m) => !isImageModel(m) && isFileOf(m, file.quant, file.filename.toLowerCase()));
 
 export function matchesFile(file, query) {
   const text = [file.filename, file.name, file.dir, file.architecture, file.quant].filter(Boolean).join(" ").toLowerCase();

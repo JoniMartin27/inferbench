@@ -1014,6 +1014,7 @@ class BenchmarkRunner:
             )
             await self.emit({"type": "log", "level": "success", "text": "Binary ready"})
         binary = binary_manager.llamacpp_binary_path()
+        await asyncio.to_thread(binary_manager.check_arch, model.arch, model.name)
 
         # 2. Modelo GGUF — opción A: ruta local explícita
         if self.req.local_path:
@@ -1042,7 +1043,7 @@ class BenchmarkRunner:
                 f"Model {model.id} has no HF GGUF source. Select another or pass local_path/base_url."
             )
         if not model_manager.gguf_installed(model, self.req.quant):
-            size_hint_gb = model.size_base_gb * 0.55 / 2.0  # estimación Q4_K_M
+            size_hint_gb = compat.get_model_size_gb(model, self.req.quant)
             await self.emit(
                 {
                     "type": "log",
@@ -1059,8 +1060,9 @@ class BenchmarkRunner:
                     model, self.req.quant, progress=model_progress, cancel_event=self.cancelled
                 )
             except RuntimeError as e:
-                # Probable: cuantización inexistente. Reintentar con Q4_K_M.
-                if self.req.quant != "Q4_K_M":
+                # Probable: cuantización inexistente. Reintentar con Q4_K_M, si la hay.
+                ficheros = model.hf_gguf.files if model.hf_gguf else {}
+                if self.req.quant != "Q4_K_M" and (not ficheros or "Q4_K_M" in ficheros):
                     await self.emit(
                         {
                             "type": "log",
@@ -1244,7 +1246,7 @@ class BenchmarkRunner:
             )
             ctx, ngl, ngl_mode, moe = plan.ctx, plan.ngl, plan.ngl_mode, plan.moe_offload
             presupuesto = plan.vram_budget_gb
-            if presupuesto and presupuesto < self.hw.primary_vram_gb - 0.5:
+            if presupuesto and presupuesto < self.hw.total_vram_gb - 0.5:
                 # El usuario tiene que saber POR QUÉ su plan es más pequeño de lo que la
                 # tarjeta promete: si no, parece que inferbench infrautiliza su GPU.
                 await self.emit(
@@ -1253,7 +1255,7 @@ class BenchmarkRunner:
                         "level": "warn",
                         "text": (
                             f"Planning with {presupuesto:.1f} GB of the "
-                            f"{self.hw.primary_vram_gb:.1f} GB on this GPU: other apps (the "
+                            f"{self.hw.total_vram_gb:.1f} GB on this GPU: other apps (the "
                             f"desktop) are using the rest. Context and GPU layers are sized to "
                             f"what is actually free. Close them, or set "
                             f"INFERBENCH_NATIVE_VRAM_MARGIN_GB, to use more."

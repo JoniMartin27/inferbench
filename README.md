@@ -83,8 +83,9 @@ Coge el instalador para tu sistema desde la [**página de Releases**](https://gi
 - **Auto-bootstrap end-to-end**: 1 click → binario + modelo + arranque + benchmark + cleanup
 - **Modo nativo (sin Docker)** para llama.cpp: descarga release pre-compilada de GitHub (auto-detecta CUDA, descarga también las DLLs del runtime)
 - **Modo Docker** disponible para cualquier motor que lo requiera
-- **Detección automática de hardware**: CPU, RAM, GPU (NVIDIA via NVML, AMD via rocm-smi, Apple Silicon via system_profiler). Cacheada para que el listado de compatibilidad sea instantáneo (~4 ms para todo el catálogo)
-- **Catálogo de 214 modelos** con auto-descarga GGUF desde HF, todos verificados contra HuggingFace (incluye visión, código, reasoning, MoE y difusión de imagen). Ver [Catálogo](#catálogo-de-modelos-con-auto-descarga)
+- **Detección automática de hardware**: CPU, RAM, GPU (NVIDIA, AMD, Intel Arc y Apple Silicon, sin instalar nada más), y varias gráficas a la vez: llama.cpp y Ollama reparten el modelo entre todas. Cacheada para que el listado de compatibilidad sea instantáneo (~4 ms para todo el catálogo)
+- **Catálogo de 256 modelos** con auto-descarga GGUF desde HF, todos verificados contra HuggingFace (incluye visión, código, reasoning, MoE y difusión de imagen). Ver [Catálogo](#catálogo-de-modelos-con-auto-descarga)
+- **Todo Hugging Face**: busca, mide y usa cualquier modelo publicado en GGUF, de 100 millones a más de un billón de parámetros, aunque no esté en el catálogo. La ficha lee sus datos reales (versiones, tamaños, contexto) y dice si funciona en tu equipo
 - **Escaneo de GGUFs locales**: detecta modelos de LM Studio, Ollama, HF cache, etc., con cuenta de parámetros real leída de la metadata GGUF (independiente del quant)
 - **Visión real (multimodal)**: para modelos de visión (Qwen3-VL, Qwen 3.5, Gemma 4, LFM2.5-VL, MiniCPM-V…) descarga el `mmproj`, arranca llama-server con `--mmproj` y benchmarkea un prompt con **imagen real** vía la API de visión OpenAI-compatible. También en **APIs** (GPT, Claude) y motores **Docker** (vLLM sirve el modelo de visión) — aunque vLLM con un modelo de visión necesita bastante VRAM (un 2B no entra holgado en 8 GB; en local, llama.cpp es la ruta fiable a poca VRAM)
 - **Optimizador**: dado tu hardware + modelo + motor, calcula la mejor cuantización, KV-cache, contexto máximo, MoE offload, flags
@@ -238,7 +239,7 @@ en **[docs/IMAGE.md](docs/IMAGE.md)**.
 | Frontend | React 18 + Vite 8 + TailwindCSS + Radix UI + TanStack Query + React Router |
 | Backend | FastAPI (Python 3.11) + uvicorn + sse-starlette |
 | Persistencia | SQLite vía SQLModel |
-| GPU detection | psutil + pynvml + system_profiler / rocm-smi |
+| GPU detection | psutil + pynvml + driver de Windows / sysfs + system_profiler |
 | Containers | Docker SDK for Python |
 | Native runtime | subprocess.Popen + binarios oficiales de GitHub |
 | Empaquetado | electron-builder + PyInstaller |
@@ -286,16 +287,17 @@ Por defecto, basadas en `core/optimizer.py`:
 
 ## Catálogo de modelos con auto-descarga
 
-`backend/data/models.json` lista **214 modelos** (209 de texto + 5 de imagen por difusión), hasta diciembre de 2026. Los que tienen `hf_gguf` configurado se auto-descargan desde Hugging Face. Cubre, entre otros:
+`backend/data/models.json` lista **256 modelos** (251 de texto + 5 de imagen por difusión), hasta diciembre de 2026. Los que tienen `hf_gguf` configurado se auto-descargan desde Hugging Face. Cubre, entre otros:
 
-- **Llama** 3 / 3.1 / 3.2 / 3.3 (1B → 70B), Nemotron, Hermes, Tulu, Dolphin
-- **Qwen** 2.5 / 3 / 3.5 / 3.6 / 3.8 / 4 (0.5B → 235B), Coder, Math, **QwQ 32B** (reasoning), MoE
+- **Llama** 3 / 3.1 / 3.2 / 3.3 (1B → 405B), Llama 4 Scout y Maverick, Nemotron, Hermes, Tulu, Dolphin
+- **Qwen** 2.5 / 3 / 3.5 / 3.6 / 3.8 / 4 (0.5B → 480B), Coder, Math, **QwQ 32B** (reasoning), MoE
 - **Gemma** 2, 3, 3n y **Gemma 4** (270M → 31B)
 - **gpt-oss** 20B y 120B
 - **Mistral** 7B, Nemo, Small 3 → 4, Medium 3.5, Ministral 3, Devstral, Magistral, Codestral, **Mixtral** (MoE)
 - **Phi** 2 / 3 / 3.5 / 4 (+ mini, + MoE, + reasoning)
 - **Nemotron** 3 y 3.5, **Granite** 3 → 4.2 (IBM), **LFM** 2.5 y 3 (Liquid AI)
-- **DeepSeek** R1 distills, Coder, Coder-V2-Lite (MoE)
+- **DeepSeek** V2.5 → V4.1, R1 y sus distills, Coder, Coder-V2-Lite (MoE)
+- **Para servidores y equipos con mucha memoria**: GLM 4.6 → 5.3, Kimi K2 → K3, MiniMax M2 → M3.1, Mistral Large, Nemotron 3 Ultra, Grok 2, Step 3.5, Ling 3.1… (hasta 2.779B)
 - **Visión**: Qwen2-VL → Qwen3-VL, Qwen 3.5 y posteriores, Gemma 4, LFM-VL, GLM-4.6V, MiniCPM-V
 - **Código**: Code Llama, CodeGemma, StarCoder2, Yi-Coder, OpenCoder, Stable Code
 - **Más**: GLM 4 → 4.7, OLMo 2 → 3.1, SmolLM 2 y 3, Falcon3, EXAONE, InternLM, Aya/Command-R (Cohere), Hy4, Ornith, Seed-OSS, SOLAR, Zephyr…
@@ -303,6 +305,8 @@ Por defecto, basadas en `core/optimizer.py`:
 Los modelos recientes llevan la versión mínima de llama.cpp que necesitan (`min_llamacpp`): si la instalada es anterior, la app avisa y la actualiza antes de arrancarlos. Las recomendaciones ponen primero los publicados en el último año.
 
 Muchos modelos actuales razonan antes de contestar. En las pruebas con llama.cpp, Ollama, vLLM y SGLang se les pide que no lo hagan, para que los tokens de cada pregunta sean de la respuesta; en las APIs se les deja sitio aparte. Lo mismo al conversar desde la app o por MCP; quien se conecte al endpoint del motor decide por su cuenta.
+
+**¿No está el que buscas?** En Modelos → «Todo Hugging Face» (y en el selector de Medir y Usar) se abre cualquier otro modelo GGUF, por su nombre o pegando su dirección. Queda guardado en tu lista y desde ahí es como los del catálogo: mismas pruebas, misma descarga con reanudación y mismo cálculo de memoria, hecho con los tamaños y la cabecera de sus ficheros. Lo único que se envía a Hugging Face es lo que buscas. Quedan fuera los que piden aceptar condiciones (se bajan desde su página y se abren desde «En mi equipo»), los que no están en GGUF y los que llama.cpp aún no sabe cargar; en cada caso se dice por qué.
 
 > **Sin datos inventados.** Cada entrada se verifica contra HuggingFace antes de añadirse: el repo GGUF existe, el `file_template` se deriva de los archivos reales publicados y se comprueba que el `Q4_K_M` resuelve. La herramienta está en `backend/scripts/` (`verify_models.py` + `merge_models.py` + `enrich_dates.py`); ejecútala para ampliar el catálogo de forma segura. Los modelos enormes partidos en **shards** (`-00001-of-000NN.gguf`, p.ej. DeepSeek-V3, Llama 4 70B+) también se soportan: el catálogo marca `hf_gguf.multipart` y la descarga junta todos los shards (llama.cpp carga las hermanas del mismo directorio).
 
@@ -316,7 +320,7 @@ Muchos modelos actuales razonan antes de contestar. En las pruebas con llama.cpp
 - **Python 3.11+**: https://www.python.org/
 - **uv**: `curl -LsSf https://astral.sh/uv/install.sh | sh`
 - *(Opcional)* Docker Desktop si vas a usar motores Docker
-- *(Opcional)* Driver NVIDIA si quieres acceleración GPU (la app detecta y descarga la build CUDA)
+- *(Opcional)* El driver de tu gráfica, si quieres aceleración: la app la detecta y descarga la versión de llama.cpp que la aprovecha (CUDA para NVIDIA, Vulkan para AMD e Intel, Metal en Mac)
 
 ### Arrancar en dev
 
@@ -608,6 +612,9 @@ El default es offline a propósito para que funcione en máquinas sin GPU ni API
 | POST | `/api/engines/{id}/stop` | Detiene motor |
 | GET | `/api/engines/{id}/logs` | Últimas líneas del log del motor (`tail`, 200 por defecto) |
 | GET | `/api/models` | Catálogo |
+| GET | `/api/models/hub/search?q=X` | Busca en Hugging Face (`sort`, `min_b`, `max_b`, `cursor`), con veredicto orientativo |
+| POST | `/api/models/hub` | Lee un repositorio (`{"repo": "organización/modelo"}`) y lo guarda en la lista |
+| DELETE | `/api/models/hub/{model_id}` | Lo quita de la lista, sin borrar ficheros ni pruebas |
 | GET | `/api/models/local` | GGUFs locales en disco (con params reales de metadata) |
 | GET | `/api/models/local/dirs` | Carpetas donde se buscan GGUFs (conocidas y extra) |
 | POST | `/api/models/local/dirs` | Guarda las carpetas extra de búsqueda de GGUFs |
@@ -689,11 +696,11 @@ instalaciones donde quedaron mal marcadas.
 | **Bonus** | **Auto-descarga GGUF desde HuggingFace** | ✅ |
 | **Bonus** | **Sweep multi-quant** + **comparación side-by-side** | ✅ |
 | **Bonus** | **Stop mid-run** | ✅ |
-| **Bonus** | **Catálogo de 214 modelos** verificados contra HF + tooling de ampliación | ✅ |
+| **Bonus** | **Catálogo de 256 modelos** verificados contra HF + tooling de ampliación | ✅ |
 | **Bonus** | **Params reales** de GGUFs locales desde metadata (independiente del quant) | ✅ |
 | **Bonus** | **Compresión KV explicada** + tabla de modelos más potentes por compresión | ✅ |
 | **Bonus** | **Calidad offline basada en referencia** + **LLM-judge** (local / API) | ✅ |
-| **Bonus** | **KV-cache calculada** desde metadata en los 209 modelos de texto del catálogo: capta GQA/MQA y, en los que traen `kv_bytes`, las capas híbridas y la ventana deslizante | ✅ |
+| **Bonus** | **KV-cache calculada** desde metadata en los 251 modelos de texto del catálogo: capta GQA/MQA y, en los que traen `kv_bytes`, las capas híbridas y la ventana deslizante | ✅ |
 | **Bonus** | **Visión real (multimodal)**: descarga `mmproj`, `--mmproj` en llama-server y prompt con imagen real | ✅ |
 | **Bonus** | **Modo Serve / MCP**: sirve un modelo cuantizado óptimo de forma residente y lo expone por MCP (stdio + HTTP) a Claude Desktop / Cursor | ✅ |
 | **Bonus** | **Generación de imagen** local vía stable-diffusion.cpp: sirve un modelo de imagen y genera (`POST /api/serve/generate` + tool MCP `generate_image`) | ✅ |

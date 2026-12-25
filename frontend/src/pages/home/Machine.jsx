@@ -3,6 +3,7 @@ import { useI18n } from "../../i18n/index.jsx";
 import { engineReady, isCloud } from "../../lib/domain.js";
 import { NO_DATA, formatGb, formatNumber, formatParams } from "../../lib/format.js";
 import { largestFluid } from "../../lib/home.js";
+import { gpuCount, gpuMemory } from "../../lib/modelGuide.js";
 import { useEngines, useHardware } from "../../state/queries.js";
 import { Disclosure, Facts, QueryState, Section, Term, TextLink } from "../../ui/index.js";
 
@@ -20,9 +21,9 @@ function facts(hw, t, lang) {
     },
     { label: t("home.machine.ram"), value: formatGb(hw.ram_gb, lang) },
     { label: t("home.machine.ramFree"), value: formatGb(hw.ram_available_gb, lang) },
-    ...hw.gpus.map((gpu) => ({
-      key: `gpu-${gpu.index}`,
-      label: t("home.machine.card", { n: gpu.index + 1 }),
+    ...hw.gpus.map((gpu, i) => ({
+      key: `gpu-${i}`,
+      label: t("home.machine.card", { n: i + 1 }),
       value: [
         gpu.name,
         formatGb(gpu.vram_gb, lang),
@@ -45,8 +46,9 @@ export function Machine({ compat }) {
       <QueryState query={hardware}>
         {(hw) => {
           const gpu = hw.primary_vram_gb > 0 ? hw.gpus[0] : null;
-          const vars = { gpu: gpu?.name, vram: formatGb(gpu?.vram_gb, lang), ram: formatGb(hw.ram_gb, lang) };
-          const sentence = !gpu ? "noGpu" : gpu.vendor === "apple" ? "unified" : "gpu";
+          const count = gpuCount(hw);
+          const vars = { gpu: gpu?.name, count, vram: formatGb(gpuMemory(hw), lang), ram: formatGb(hw.ram_gb, lang) };
+          const sentence = !gpu ? "noGpu" : gpu.vendor === "apple" ? "unified" : count > 1 ? "gpus" : "gpu";
           const largest = largestFluid(compat.data);
           const size = largest && formatParams(largest, lang);
           return (

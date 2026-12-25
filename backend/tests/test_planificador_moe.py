@@ -236,6 +236,7 @@ def deteccion_limpia():
 
 def test_en_un_mac_la_vram_es_una_parte_de_la_ram(monkeypatch):
     monkeypatch.setattr(hardware.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(hardware.platform, "machine", lambda: "arm64")
     monkeypatch.setattr(
         hardware.subprocess,
         "run",
@@ -319,7 +320,9 @@ def test_con_varias_nvidia_manda_la_mayor_y_se_mide_esa(monkeypatch, deteccion_l
     assert hw.primary_vram_gb == 24.0
     assert [g.index for g in hw.gpus] == [1, 0]  # la UI enseña gpus[0]
     assert hardware.gpu_memory_gb() == (10.0, 24.0)
-    assert hardware.gpu_used_gb() == 14.0
+    # El motor reparte el modelo: lo ocupado y lo libre cuentan en las dos.
+    assert hardware.gpu_used_gb() == 14.0 + 1.0
+    assert hardware.native_vram_budget_gb() == pytest.approx(10 - 0.8 + 5 - 0.8)
 
 
 def test_una_amd_mayor_no_desplaza_a_la_nvidia():
@@ -352,8 +355,7 @@ def test_los_endpoints_de_optimize_calculan_en_un_hilo(monkeypatch):
     monkeypatch.setattr(api_optimize, "_runtime_ready", listo)
     monkeypatch.setattr(api_optimize, "get_optimal_config", config)
     monkeypatch.setattr(api_optimize, "detect_hardware", lambda: _hw(8.0))
-    monkeypatch.setattr(api_optimize, "gguf_installed", lambda *_a: True)
-    for red in ("hf_file_exists", "hf_repo_exists", "ollama_model_exists"):
+    for red in ("quant_published", "hf_repo_exists", "ollama_model_exists"):
         monkeypatch.setattr(api_optimize, red, existe)
 
     async def todo() -> int:

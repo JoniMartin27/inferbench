@@ -9,18 +9,18 @@ del GGUF (los primeros MB, por Range) y de la API de HF. Si algo no cuadra, el c
 
 Candidato: {"id", "name", "family", "tags", "gguf": ["repo", …], "ollama_tag"?}
 De los repos de `gguf` se queda el que más cuantizaciones publica (a igualdad, el primero).
+Si ninguno trae el Q4_K_M, se usa el primero que se pueda leer con las versiones que publique.
 """
 
 from __future__ import annotations
 
+import asyncio
 import concurrent.futures as cf
 import json
-import math
 import os
 import re
 import struct
 import sys
-import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from core import gguf_reader  # noqa: E402
+from core import gguf_reader, hf_hub  # noqa: E402
 from core.compat import QUANT_FACTOR  # noqa: E402
 from core.optimizer import ENGINE_QUANTS  # noqa: E402
 
@@ -67,7 +67,6 @@ def leer_repo(repo: str) -> dict[str, Any]:
     ficheros = {s["rfilename"]: s.get("size") or 0 for s in datos.get("siblings", [])}
     enteros: dict[str, tuple[str, str, int]] = {}
     partidos: dict[str, tuple[str, str, int]] = {}
-    trozos: list[str] = []
     for ruta, tamano in sorted(ficheros.items()):
         nombre = ruta.rsplit("/", 1)[-1]
         m = _FICHERO.fullmatch(nombre)
@@ -76,17 +75,14 @@ def leer_repo(repo: str) -> dict[str, Any]:
             continue
         plantilla, quant, trozo = f"{m[1]}{{quant}}.gguf", m[2], m[3]
         if trozo:
-            _, primera, suma = partidos.get(quant, (plantilla, ruta, 0))
-            partidos[quant] = (plantilla, primera, suma + tamano)
-            if quant == "Q4_K_M":
-                trozos.append(ruta)
+            partidos.setdefault(quant, (plantilla, ruta, tamano))
         elif "/" not in ruta:
             enteros[quant] = (plantilla, ruta, tamano)
     return {
         "repo": repo,
         "enteros": enteros,
         "partidos": partidos,
-        "trozos": trozos,
+        "versiones": {v.quant: v for v in hf_hub.versions_of(ficheros)},
         "mmproj": [f for f in ficheros if re.match(r"(?i)mmproj.*\.gguf$", f)],
         "params": (datos.get("gguf") or {}).get("total"),
         "card": datos.get("cardData") or {},
@@ -101,49 +97,10 @@ def leer_cabecera(repo: str, ruta: str) -> tuple[dict[str, Any], dict[str, int]]
         fin = mb * 1024 * 1024 - 1
         trozo = pedir(f"{HF}/{repo}/resolve/main/{ruta}", cabeceras={"Range": f"bytes=0-{fin}"})
         try:
-            tensores = leer_tensores(trozo)
-        except (struct.error, IndexError, ValueError):
+            return gguf_reader.read_header(trozo)
+        except (struct.error, ValueError):
             continue  # la cabecera no cabe en este rango
-        with tempfile.TemporaryDirectory() as tmp:
-            f = Path(tmp) / "cabecera.gguf"
-            f.write_bytes(trozo)
-            return gguf_reader.read_gguf_metadata(f, max_header_bytes=len(trozo)), tensores
     raise Descartado(f"cabecera de más de {RANGOS_MB[-1]} MB en {repo}")
-
-
-def leer_tensores(datos: bytes) -> dict[str, int]:
-    """La lista de tensores, que va justo detrás de los metadatos: nombre → nº de elementos."""
-    n_tensores, n_kv = struct.unpack_from("<QQ", datos, 8)
-    pos = 24
-    for _ in range(n_kv):
-        _, pos = gguf_reader._read_string(datos, pos)
-        (tipo,) = struct.unpack_from("<I", datos, pos)
-        _, pos = gguf_reader._read_value(datos, pos + 4, tipo)
-    out: dict[str, int] = {}
-    for _ in range(n_tensores):
-        nombre, pos = gguf_reader._read_string(datos, pos)
-        (n_dims,) = struct.unpack_from("<I", datos, pos)
-        out[nombre] = math.prod(struct.unpack_from(f"<{n_dims}Q", datos, pos + 4))
-        pos += 4 + 8 * n_dims + 4 + 8  # dims, tipo y posición
-    return out
-
-
-def parametros_activos(meta: dict[str, Any], tensores: dict[str, int]) -> int:
-    """Parámetros que intervienen por token: ni los expertos que no se eligen ni las tablas de
-    consulta (`per_layer_token_embd`, de las que se lee una fila). Contados tensor a tensor: por
-    fórmula fallaba en Nemotron (expertos de dos matrices) y en Qwen 4 (tabla de 20B)."""
-    arch = meta["general.architecture"]
-    total = sum(tensores.values())
-    expertos = gguf_reader._entero(meta.get(f"{arch}.expert_count")) or 0
-    if expertos <= 1:
-        return total
-    usados = meta.get(f"{arch}.expert_used_count")
-    usados = max(usados) if isinstance(usados, list) else usados
-    de_expertos = sum(n for t, n in tensores.items() if "_exps." in t)
-    tablas = sum(n for t, n in tensores.items() if t.startswith("per_layer_token_embd"))
-    if not usados or not de_expertos:
-        raise Descartado("MoE sin tensores de expertos")
-    return round(total - tablas - de_expertos * (1 - usados / expertos))
 
 
 def build_en_fecha(fecha: str) -> int:
@@ -182,6 +139,23 @@ def build_minima(r: dict[str, Any]) -> int:
     return build_en_fecha(r["fecha"])
 
 
+def con_sus_versiones(c: dict[str, Any], motivos: list[str]) -> dict[str, Any]:
+    """La ficha de un repo sin Q4_K_M: lleva apuntados los ficheros de cada versión."""
+    for repo in c["gguf"]:
+        try:
+            m = asyncio.run(hf_hub.read(repo))
+        except hf_hub.HubError as e:
+            motivos.append(f"{repo}: {e}")
+            continue
+        datos = leer_repo(repo)
+        ficha = m.model_dump(exclude_none=True, exclude={"source", "arch", "released"})
+        tags = [*c["tags"], *(t for t in ("vision", "moe") if t in m.tags and t not in c["tags"])]
+        ficha |= {k: c[k] for k in ("id", "name", "family")} | {"tags": tags}
+        ficha["min_llamacpp"] = build_minima(datos)
+        return ficha
+    raise Descartado("; ".join(motivos))
+
+
 def verificar(c: dict[str, Any]) -> dict[str, Any]:
     repos = []
     motivos = []
@@ -193,13 +167,19 @@ def verificar(c: dict[str, Any]) -> dict[str, Any]:
     # Un repo donde el Q4_K_M está partido solo sirve si no lo hay entero en otro.
     repos = [r for r in repos if "Q4_K_M" in r["enteros"] or "Q4_K_M" in r["partidos"]]
     if not repos:
-        raise Descartado("; ".join(motivos) or "ningún repo publica el Q4_K_M")
+        return con_sus_versiones(c, motivos)
     r = max(repos, key=lambda r: len({*r["enteros"], *r["partidos"]}))
     partido = "Q4_K_M" not in r["enteros"]
     plantilla, ruta, tamano = r["partidos" if partido else "enteros"]["Q4_K_M"]
 
-    meta, tensores = leer_cabecera(r["repo"], ruta)
-    for otro in r["trozos"][1:] if partido else ():
+    trozos = [ruta]
+    if partido:
+        # Un repo puede traer dos juegos de la misma versión, en carpetas distintas.
+        if "Q4_K_M" not in r["versiones"]:
+            raise Descartado("al Q4_K_M le falta algún trozo")
+        trozos, tamano = r["versiones"]["Q4_K_M"].files, r["versiones"]["Q4_K_M"].size
+    meta, tensores = leer_cabecera(r["repo"], trozos[0])
+    for otro in trozos[1:]:
         tensores |= leer_cabecera(r["repo"], otro)[1]
     s = gguf_reader.summarize(meta)
     total = sum(tensores.values())
@@ -207,7 +187,10 @@ def verificar(c: dict[str, Any]) -> dict[str, Any]:
         raise Descartado(
             f"los tensores suman {total / 1e9:.2f}B y HF dice {r['params'] / 1e9:.2f}B"
         )
-    activos = parametros_activos(meta, tensores)
+    try:
+        activos = gguf_reader.active_params(meta, tensores)
+    except ValueError as e:
+        raise Descartado(str(e)) from e
     # Las capas MTP no se reparten entre GPU y RAM como las demás.
     n_layer = s["n_layer"] - (meta.get(f"{s['architecture']}.nextn_predict_layers") or 0)
     params_b = round(total / 1e9, 2)
@@ -223,8 +206,9 @@ def verificar(c: dict[str, Any]) -> dict[str, Any]:
         if licencia in ("", "other"):
             licencia = card.get("license_name") or card.get("license") or licencia
     hf_gguf: dict[str, Any] = {"repo": r["repo"], "file_template": plantilla}
-    if partido:
-        hf_gguf["multipart"] = True
+    if r["partidos"] and "Q4_K_M" in r["versiones"]:
+        hf_gguf["files"] = {q: v.files for q, v in r["versiones"].items() if q}
+        hf_gguf["sizes"] = {q: round(v.size / 1024**3, 3) for q, v in r["versiones"].items() if q}
     tags = list(c["tags"])
     if "vision" in tags:
         # f16 antes que bf16 o f32: lo aceptan todas las gráficas y ocupa la mitad que f32.
@@ -232,6 +216,8 @@ def verificar(c: dict[str, Any]) -> dict[str, Any]:
         if not orden:
             raise Descartado("es de visión y el repo no trae mmproj")
         hf_gguf["mmproj"] = orden[0]
+    elif r["mmproj"]:
+        print(f"AVISO {c['id']}: el repo trae mmproj y no está puesto «vision»", file=sys.stderr)
     if activos < total and "moe" not in tags:
         tags.append("moe")
 

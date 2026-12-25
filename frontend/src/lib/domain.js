@@ -36,7 +36,14 @@ const BITS = {
 
 export function quantBits(quant) {
   if (!quant) return null;
-  return BITS[quant] ?? BITS[String(quant).toUpperCase()] ?? BITS[String(quant).toLowerCase()] ?? null;
+  const name = String(quant).toUpperCase();
+  const known = BITS[quant] ?? BITS[name] ?? BITS[name.toLowerCase()];
+  if (known != null) return known;
+  // Las que no están en la tabla (Q4_K_XL, Q2_K_L…): los bits que dice el nombre. Las que
+  // empiezan por I o T gastan justo esos; las demás, algo más.
+  const m = name.match(/^([IT])?Q(\d)/);
+  if (m) return Number(m[2]) + (m[1] ? 0 : 0.4);
+  return name === "MXFP4" ? 4.4 : null;
 }
 
 // Nivel en lenguaje llano: original | nearLossless | veryHigh | high | balanced | reduced | minimal

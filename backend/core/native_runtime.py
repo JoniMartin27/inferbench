@@ -184,6 +184,15 @@ def start(
         return _start(engine_id, exe=exe, args=args, env=env, port=port)
 
 
+def engine_env(exe: Path, extra: dict[str, str] | None = None) -> dict[str, str]:
+    """El entorno de un motor. En Linux, con las bibliotecas que van a su lado (las de CUDA)."""
+    env = {**os.environ, **(extra or {})}
+    if sys.platform.startswith("linux"):
+        rutas = [str(exe.parent), env.get("LD_LIBRARY_PATH", "")]
+        env["LD_LIBRARY_PATH"] = os.pathsep.join(r for r in rutas if r)
+    return env
+
+
 def _start(
     engine_id: str,
     *,
@@ -200,7 +209,6 @@ def _start(
             f"Port {port} is already in use by another program, so {engine_id} can't start. "
             f"Close that program and try again."
         )
-    full_env = {**os.environ, **(env or {})}
     log_path = _log_dir() / f"{engine_id}.log"
     _LOG_FILES[engine_id] = log_path
     log_fd = open(log_path, "ab", buffering=0)
@@ -211,7 +219,7 @@ def _start(
     try:
         proc = subprocess.Popen(
             [str(exe), *args],
-            env=full_env,
+            env=engine_env(exe, env),
             stdout=log_fd,
             stderr=subprocess.STDOUT,
             creationflags=creationflags,

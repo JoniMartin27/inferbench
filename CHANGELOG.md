@@ -7,13 +7,22 @@ Todos los cambios notables de InferBench. El formato sigue
 ## [Unreleased]
 
 ### Añadido
+- **Todo Hugging Face**: se puede buscar, medir y usar cualquier modelo publicado en GGUF, de
+  cualquier tamaño, desde Modelos, Medir y Usar. Endpoints `GET /api/models/hub/search`,
+  `POST /api/models/hub` y `DELETE /api/models/hub/{id}`.
+- **Gráficas AMD e Intel Arc**, en Windows y Linux, sin instalar ROCm: la app las detecta y usa la
+  versión de llama.cpp y de stable-diffusion.cpp que las aprovecha. Antes iban en el procesador.
+- **Linux con NVIDIA usa CUDA**. Hasta ahora se descargaba la versión de procesador.
+- **Varias gráficas suman**: el veredicto y el arranque cuentan con la memoria de todas las de la
+  misma marca, y llama.cpp reparte el modelo entre ellas.
 - **Examen de 29 preguntas muy difíciles** (42 en total): lógica, matemáticas, código que se
   ejecuta, SQL, uso de herramientas, fiabilidad (no inventar, no obedecer órdenes escondidas,
   llevar la contraria), textos largos que se corrigen a sí mismos y lectura de imágenes.
 - **Acierto por tema** en cada resultado: en qué te puedes fiar de un modelo y en qué no.
-- **88 modelos nuevos** (214 en total), con lo publicado hasta diciembre de 2026: Qwen 3.5 a 4,
+- **130 modelos nuevos** (256 en total), con lo publicado hasta diciembre de 2026: Qwen 3.5 a 4,
   Gemma 3n y 4, gpt-oss, Ministral 3, Mistral Small 4, Nemotron 3 y 3.5, Granite 4, LFM 2.5 y 3,
-  GLM 4.7, OLMo 3… Hermes 3 70B, Command R+ y Qwen3 235B ya se pueden descargar.
+  GLM 4.7, OLMo 3… Hermes 3 70B, Command R+ y Qwen3 235B ya se pueden descargar. Para equipos con
+  mucha memoria: DeepSeek V3 a V4.1 y R1, GLM 5.3, Kimi K3, MiniMax M3.1, Mistral Large 4 y Llama 3.1 405B.
 - **llama.cpp se actualiza solo** cuando el modelo elegido necesita una versión más nueva, y se
   avisa antes de empezar.
 - **Tres modelos de imagen**: Z-Image Turbo, FLUX.2 klein 4B y ERNIE-Image Turbo.
@@ -28,6 +37,8 @@ Todos los cambios notables de InferBench. El formato sigue
 ### Cambiado
 - De cada respuesta se guardan 24.000 caracteres en vez de 4.000.
 - Las recomendaciones ponen primero los modelos publicados en el último año.
+- Cuando un modelo no cabe ni en la RAM se recomienda la versión más ligera sin bajar de
+  Q4_K_M, que es la que menos lee del disco.
 - Las pruebas con llama.cpp, Ollama, vLLM y SGLang piden al modelo que conteste sin razonar antes; en las APIs se
   deja sitio aparte para el razonamiento. Las notas de los modelos que razonan no se pueden
   comparar con las de versiones anteriores.
@@ -54,6 +65,8 @@ Todos los cambios notables de InferBench. El formato sigue
   se piden otros.
 
 ### Corregido
+- Los modelos que se publican en varios ficheros (los más grandes) salían como «no publicado» en
+  todas sus versiones.
 - **Velocidad de lectura del prompt (prefill) en llama.cpp**: se medía con el prompt ya en caché y
   salía muy por debajo de la real. El TTFT también se mide ahora leyendo el prompt entero. Las
   cifras anteriores de ambos no son comparables con las nuevas; la velocidad de generación no cambia.
